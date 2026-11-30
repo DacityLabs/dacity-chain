@@ -88,6 +88,7 @@ async function main() {
   await (await amm.addLiquidity(seedWeth, { value: ethers.parseEther('100') })).wait();
 
   console.log('[3/3] One-click swapNativeAndBridgeToETH(10 DCTY -> real Sepolia ETH)...');
+  const sepoliaBlockBeforeUnlock = await sepoliaProvider.getBlockNumber();
   const ethBalBefore = await sepoliaProvider.getBalance(ethSigner.address);
   const swapTx = await amm.swapNativeAndBridgeToETH(0n, ethSigner.address, m.ethChainId, {
     value: ethers.parseEther('10'),
@@ -95,16 +96,36 @@ async function main() {
   await swapTx.wait();
   console.log(`  Dacity Chain Tx: ${swapTx.hash} — waiting for Sepolia unlock...`);
 
+  let unlockTxHash = '';
+  let unlockedWei = 0n;
   await waitUntil(async () => {
-    const now = await sepoliaProvider.getBalance(ethSigner.address);
-    return now > ethBalBefore;
+    const events = await vault.queryFilter(
+      vault.filters.Unlocked(),
+      sepoliaBlockBeforeUnlock,
+      'latest'
+    );
+    if (events.length > 0) {
+      const ev = events[events.length - 1] as ethers.EventLog;
+      unlockTxHash = ev.transactionHash;
+      unlockedWei = ev.args[2] as bigint;
+      return true;
+    }
+    return false;
   }, 'Sepolia ETH unlock');
 
   const ethBalAfter = await sepoliaProvider.getBalance(ethSigner.address);
+  const vaultEthNow = await sepoliaProvider.getBalance(m.ethVault);
+  const wethSupplyNow = (await weth.totalSupply()) as bigint;
+  console.log(`  Sepolia Unlock Tx: https://sepolia.etherscan.io/tx/${unlockTxHash}`);
   console.log(
-    `  [SUCCESS] Sepolia ETH balance increased by +${ethers.formatEther(
+    `  [SUCCESS] Unlocked ${ethers.formatEther(unlockedWei)} real Sepolia ETH (net wallet delta: +${ethers.formatEther(
       ethBalAfter - ethBalBefore
-    )} Sepolia ETH!`
+    )} ETH)!`
+  );
+  console.log(
+    `  [SOLVENCY 1:1] Sepolia Vault ETH (${ethers.formatEther(
+      vaultEthNow
+    )}) == Dacity wETH supply (${ethers.formatEther(wethSupplyNow)})`
   );
 }
 

@@ -4,6 +4,17 @@ Connect your self-hosted **Dacity Chain (`999001`)** node directly to **Ethereum
 
 ---
 
+## Live Verified Ethereum Sepolia Deployment (2026-11-30)
+
+| Component / Proof | Network | Address / Transaction |
+| --- | --- | --- |
+| **EthereumBridgeVault (2-of-3 Quorum)** | Ethereum Sepolia (`11155111`) | [`0x40A295c63A6e911eE09CcA3ca7ABc3757ec8B213`](https://sepolia.etherscan.io/address/0x40A295c63A6e911eE09CcA3ca7ABc3757ec8B213) |
+| **Live Deposit Proof (`0.01 Sepolia ETH → 0.01 wETH`)** | Ethereum Sepolia (`11155111`) | [`0xb37c8c09...ad91832`](https://sepolia.etherscan.io/tx/0xb37c8c091c5cab4167bcb37bab8531a343f766191fff851052aeeb1ffad91832) |
+| **Live 1-Click Cashout Proof (`10 DCTY → 0.000453305446940074 Sepolia ETH`)** | Ethereum Sepolia (`11155111`) | [`0xc08f3751...be9b72c`](https://sepolia.etherscan.io/tx/0xc08f3751f7e973e5a775908ace61dddbc7003a255957b02da70126538be9b72c) |
+| **Verified 1:1 Solvency** | Sepolia ↔ Dacity Chain | Vault `0.009546694553059926 ETH` == Dacity `0.009546694553059926 wETH` |
+
+---
+
 ## 1. Verify Live Sepolia RPC & Generate Local Wallet
 
 ```bash
