@@ -5,8 +5,7 @@ use dacity_evm::ChainEngine;
 use dacity_primitives::{keccak256, GenesisConfig, SignedTransaction};
 use dacity_rpc::{build_rpc_router, BridgeExplorerMetadata, RpcState};
 use k256::ecdsa::SigningKey;
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand::Rng;
 use revm::primitives::{Address, Bytes, U256};
 use serde_json::{json, Value};
 use std::sync::atomic::AtomicU64;
@@ -151,7 +150,7 @@ async fn main() -> Result<()> {
     for _ in 0..num_accounts {
         let sk = loop {
             let mut key_bytes = [0u8; 32];
-            OsRng.fill_bytes(&mut key_bytes);
+            rand::rng().fill_bytes(&mut key_bytes);
             if let Ok(key) = SigningKey::from_slice(&key_bytes) {
                 break key;
             }

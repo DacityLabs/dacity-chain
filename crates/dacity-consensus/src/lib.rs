@@ -199,7 +199,7 @@ impl SnowmanEngine {
             .filter(|v| v.id != self_id)
             .cloned()
             .collect();
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         peers.shuffle(&mut rng);
         peers.truncate(self.config.k);
         peers

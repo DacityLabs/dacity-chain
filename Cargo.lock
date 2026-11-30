@@ -956,7 +956,7 @@ dependencies = [
  "dacity-rpc",
  "hex",
  "k256 0.14.0",
- "rand 0.8.8",
+ "rand 0.10.4",
  "reqwest",
  "revm",
  "serde_json",
@@ -970,7 +970,7 @@ dependencies = [
  "dacity-primitives",
  "hex",
  "k256 0.14.0",
- "rand 0.8.8",
+ "rand 0.10.4",
  "revm",
  "serde",
  "thiserror",
@@ -1022,7 +1022,6 @@ dependencies = [
  "dacity-consensus",
  "dacity-evm",
  "dacity-primitives",
- "rand 0.8.8",
  "reqwest",
  "revm",
  "serde",
@@ -1078,7 +1077,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "tower-http",
+ "tower-http 0.7.1",
  "tracing",
 ]
 
@@ -2925,7 +2924,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower",
- "tower-http",
+ "tower-http 0.6.11",
  "tower-service",
  "url",
  "wasm-bindgen",
@@ -3895,6 +3894,21 @@ dependencies = [
  "tower-layer",
  "tower-service",
  "url",
+]
+
+[[package]]
+name = "tower-http"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08a05a66a4fdd61cbbe0a1d755ffe0ca6aba159dd4820936a0ff8a8278245b9c"
+dependencies = [
+ "bitflags",
+ "bytes",
+ "http",
+ "percent-encoding",
+ "pin-project-lite",
+ "tower-layer",
+ "tower-service",
 ]
 
 [[package]]
