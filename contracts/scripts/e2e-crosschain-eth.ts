@@ -405,9 +405,61 @@ async function main() {
     assert.equal(await ethProvider.getBalance(ethVaultAddr), vaultEthBalance);
     console.log('  [PASS] Relayer SQLite cursor & processed-ID persistence verified (zero duplicates on restart)!');
 
-    console.log('\n====================================================================');
-    console.log('  ALL 9 END-TO-END L1, EXPLORER, SQLITE & ETH BRIDGE TESTS PASSED!');
-    console.log('====================================================================');
+    console.log('\n=== 13. Test J: WebSocket eth_subscribe(newHeads), Prometheus /metrics & Snowman P2P Polls ===');
+    const metricsRes = await fetch(`${DACITY_RPC_0}/metrics`);
+    assert.equal(metricsRes.status, 200);
+    const metricsText = await metricsRes.text();
+    assert.ok(metricsText.includes(`dacity_block_height ${v0Height}`), 'Expected Prometheus block height');
+    assert.ok(metricsText.includes('dacity_snowman_finalized_height'), 'Expected Snowman finalized gauge');
+    assert.ok(metricsText.includes('dacity_p2p_peer_polls_total'), 'Expected Snowman P2P polls counter');
+
+    // Open a real Node 22 native WebSocket to /ws, subscribe to newHeads, send a live tx, and assert instant push!
+    let sentTxPromise: Promise<ethers.TransactionResponse> | null = null;
+    const wsHeadPromise = new Promise<{ number: string; hash: string }>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('WS newHeads notification timeout')), 8000);
+      const ws = new WebSocket(DACITY_RPC_0.replace(/^http/, 'ws') + '/ws');
+      ws.addEventListener('open', () => {
+        ws.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_subscribe', params: ['newHeads'] }));
+      });
+      ws.addEventListener('message', (ev) => {
+        const msg = JSON.parse(String(ev.data));
+        if (msg.id === 1 && msg.result) {
+          // Subscription confirmed -> trigger a real tx on Dacity Chain
+          sentTxPromise = dacityDeployer.sendTransaction({
+            to: dacityUser.address,
+            value: ethers.parseEther('1'),
+          });
+        } else if (msg.method === 'eth_subscription' && msg.params?.result) {
+          clearTimeout(timer);
+          ws.close();
+          resolve(msg.params.result);
+        }
+      });
+      ws.addEventListener('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+
+    const pushedHead = await wsHeadPromise;
+    if (sentTxPromise) {
+      await sentTxPromise;
+    }
+    assert.equal(parseInt(pushedHead.number, 16), v0Height + 1);
+    console.log(
+      `  [PASS] WebSocket /ws eth_subscribe(newHeads) pushed block #${parseInt(
+        pushedHead.number,
+        16
+      )} (${pushedHead.hash.slice(0, 12)}...) & Prometheus /metrics verified!`
+    );
+
+    ethProvider.destroy();
+    dacityProvider.destroy();
+    dacityPeerProvider.destroy();
+
+    console.log('\n======================================================================');
+    console.log('  ALL 10 END-TO-END L1, WS, METRICS, EXPLORER, SQLITE & BRIDGE PASSED!');
+    console.log('======================================================================');
   } finally {
     for (const c of children) {
       c.kill('SIGTERM');

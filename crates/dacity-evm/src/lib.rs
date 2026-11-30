@@ -9,14 +9,45 @@ use revm::{
     primitives::{AccountInfo, Address, Bytes, ExecutionResult, Output, TxKind, B256, U256},
     Evm,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
+use tokio::sync::broadcast;
 
 /// Deterministic Genesis Block timestamp (2025-01-01T00:00:00Z) so all validators and restarts
 /// derive the exact same genesis block hash.
 pub const GENESIS_TIMESTAMP: u64 = 1_735_689_600;
+
+/// Thread-safe Prometheus & observability counters for the node.
+#[derive(Debug, Default)]
+pub struct NodeMetrics {
+    pub blocks_sealed: AtomicU64,
+    pub txs_executed: AtomicU64,
+    pub peer_polls_total: AtomicU64,
+    pub peer_quorum_commits: AtomicU64,
+    pub p2p_blocks_broadcast: AtomicU64,
+    pub total_finality_us: AtomicU64,
+    pub last_finality_us: AtomicU64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct MetricsSnapshot {
+    pub blocks_sealed: u64,
+    pub txs_executed: u64,
+    pub peer_polls_total: u64,
+    pub peer_quorum_commits: u64,
+    pub p2p_blocks_broadcast: u64,
+    pub avg_finality_ms: f64,
+    pub last_finality_ms: f64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct MempoolStatus {
+    pub pending: usize,
+    pub senders: usize,
+}
 
 #[derive(Debug, Error)]
 pub enum EvmError {
@@ -68,6 +99,7 @@ pub struct ChainInner {
     pub txs: HashMap<B256, (SignedTransaction, u64, B256, u64)>, // (tx, block_num, block_hash, tx_index)
     pub receipts: HashMap<B256, TransactionReceipt>,
     pub logs: Vec<StoredLog>,
+    pub mempool: HashMap<B256, SignedTransaction>,
     pub consensus: SnowmanEngine,
     pub store: Option<ChainStore>,
 }
@@ -75,6 +107,8 @@ pub struct ChainInner {
 #[derive(Clone)]
 pub struct ChainEngine {
     inner: Arc<RwLock<ChainInner>>,
+    block_broadcast: broadcast::Sender<Block>,
+    metrics: Arc<NodeMetrics>,
 }
 
 impl ChainEngine {
@@ -154,6 +188,7 @@ impl ChainEngine {
 
         let consensus = SnowmanEngine::new(snowman_cfg, validators, genesis_hash)?;
 
+        let (block_broadcast, _) = broadcast::channel(1024);
         let engine = Self {
             inner: Arc::new(RwLock::new(ChainInner {
                 genesis,
@@ -164,9 +199,12 @@ impl ChainEngine {
                 txs: HashMap::new(),
                 receipts: HashMap::new(),
                 logs: Vec::new(),
+                mempool: HashMap::new(),
                 consensus,
                 store,
             })),
+            block_broadcast,
+            metrics: Arc::new(NodeMetrics::default()),
         };
 
         // Deterministically replay persisted faucet credits and blocks on boot
@@ -334,6 +372,83 @@ impl ChainEngine {
             .get(&addr)
             .map(|a| a.info.nonce)
             .unwrap_or(0)
+    }
+
+    /// Returns the next pending nonce for `addr`, factoring in contiguous queued mempool transactions.
+    pub fn get_pending_nonce(&self, addr: Address) -> u64 {
+        let guard = self.inner.read();
+        let mut next = guard
+            .db
+            .accounts
+            .get(&addr)
+            .map(|a| a.info.nonce)
+            .unwrap_or(0);
+        let mut sender_nonces: Vec<u64> = guard
+            .mempool
+            .values()
+            .filter(|tx| tx.sender == addr)
+            .map(|tx| tx.nonce)
+            .collect();
+        sender_nonces.sort_unstable();
+        sender_nonces.dedup();
+        for n in sender_nonces {
+            if n == next {
+                next = next.saturating_add(1);
+            } else if n > next {
+                break;
+            }
+        }
+        next
+    }
+
+    /// Subscribes to live finalized blocks for WebSocket `eth_subscribe` notifications.
+    pub fn subscribe_blocks(&self) -> broadcast::Receiver<Block> {
+        self.block_broadcast.subscribe()
+    }
+
+    pub fn mempool_status(&self) -> MempoolStatus {
+        let guard = self.inner.read();
+        let senders: std::collections::HashSet<Address> =
+            guard.mempool.values().map(|tx| tx.sender).collect();
+        MempoolStatus {
+            pending: guard.mempool.len(),
+            senders: senders.len(),
+        }
+    }
+
+    pub fn record_peer_poll(&self, quorum_met: bool) {
+        self.metrics.peer_polls_total.fetch_add(1, Ordering::Relaxed);
+        if quorum_met {
+            self.metrics
+                .peer_quorum_commits
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn record_p2p_broadcast(&self) {
+        self.metrics
+            .p2p_blocks_broadcast
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn metrics_snapshot(&self) -> MetricsSnapshot {
+        let blocks = self.metrics.blocks_sealed.load(Ordering::Relaxed);
+        let total_us = self.metrics.total_finality_us.load(Ordering::Relaxed);
+        let last_us = self.metrics.last_finality_us.load(Ordering::Relaxed);
+        let avg_ms = if blocks > 0 {
+            (total_us as f64 / blocks as f64) / 1000.0
+        } else {
+            0.0
+        };
+        MetricsSnapshot {
+            blocks_sealed: blocks,
+            txs_executed: self.metrics.txs_executed.load(Ordering::Relaxed),
+            peer_polls_total: self.metrics.peer_polls_total.load(Ordering::Relaxed),
+            peer_quorum_commits: self.metrics.peer_quorum_commits.load(Ordering::Relaxed),
+            p2p_blocks_broadcast: self.metrics.p2p_blocks_broadcast.load(Ordering::Relaxed),
+            avg_finality_ms: avg_ms,
+            last_finality_ms: last_us as f64 / 1000.0,
+        }
     }
 
     pub fn get_code(&self, addr: Address) -> Bytes {
@@ -510,12 +625,134 @@ impl ChainEngine {
         }
     }
 
+    /// Validates and inserts a signed transaction into the priority mempool for batched block packing.
+    pub fn enqueue_tx(&self, tx: SignedTransaction) -> Result<B256, EvmError> {
+        let mut guard = self.inner.write();
+        let chain_id = guard.genesis.chain_id;
+        if let Some(cid) = tx.chain_id {
+            if cid != chain_id {
+                return Err(EvmError::ChainIdMismatch {
+                    got: cid,
+                    expected: chain_id,
+                });
+            }
+        }
+        let state_nonce = guard
+            .db
+            .accounts
+            .get(&tx.sender)
+            .map(|a| a.info.nonce)
+            .unwrap_or(0);
+        if tx.nonce < state_nonce {
+            return Err(EvmError::InvalidNonce {
+                expected: state_nonce,
+                got: tx.nonce,
+            });
+        }
+        let hash = tx.hash;
+        guard.mempool.insert(hash, tx);
+        Ok(hash)
+    }
+
+    /// Drains up to `max_txs` executable ready transactions from the mempool ordered by highest
+    /// gas price (while strictly preserving consecutive per-sender nonces) and seals 1 multi-tx block.
+    pub fn produce_block_from_mempool(
+        &self,
+        max_txs: usize,
+    ) -> Result<Option<(Block, Vec<TransactionReceipt>)>, EvmError> {
+        let mut guard = self.inner.write();
+        if guard.mempool.is_empty() {
+            return Ok(None);
+        }
+
+        let block_gas_limit = guard.genesis.block_gas_limit;
+        let mut state_nonces: HashMap<Address, u64> = HashMap::new();
+        let mut by_sender: HashMap<Address, BTreeMap<u64, SignedTransaction>> = HashMap::new();
+        let mut stale_hashes = Vec::new();
+
+        for (&hash, tx) in &guard.mempool {
+            let base_nonce = *state_nonces.entry(tx.sender).or_insert_with(|| {
+                guard
+                    .db
+                    .accounts
+                    .get(&tx.sender)
+                    .map(|a| a.info.nonce)
+                    .unwrap_or(0)
+            });
+            if tx.nonce < base_nonce {
+                stale_hashes.push(hash);
+                continue;
+            }
+            let entry = by_sender.entry(tx.sender).or_default();
+            // Keep higher gas price if duplicate (sender, nonce)
+            match entry.get(&tx.nonce) {
+                Some(existing) if existing.gas_price >= tx.gas_price => {}
+                _ => {
+                    entry.insert(tx.nonce, tx.clone());
+                }
+            }
+        }
+
+        for h in stale_hashes {
+            guard.mempool.remove(&h);
+        }
+
+        let mut selected = Vec::new();
+        let mut gas_reserved = 0u64;
+
+        while selected.len() < max_txs {
+            // Find the highest gas-price transaction currently executable (nonce == next expected nonce)
+            let mut best: Option<(Address, u64, u128)> = None;
+            for (&sender, map) in &by_sender {
+                let next_n = *state_nonces.get(&sender).unwrap_or(&0);
+                if let Some(tx) = map.get(&next_n) {
+                    if gas_reserved.saturating_add(tx.gas_limit) <= block_gas_limit
+                        || selected.is_empty()
+                    {
+                        match best {
+                            Some((_, _, best_gp)) if best_gp >= tx.gas_price => {}
+                            _ => best = Some((sender, next_n, tx.gas_price)),
+                        }
+                    }
+                }
+            }
+            let Some((sender, nonce, _)) = best else {
+                break;
+            };
+            if let Some(tx) = by_sender.get_mut(&sender).and_then(|m| m.remove(&nonce)) {
+                gas_reserved = gas_reserved.saturating_add(tx.gas_limit);
+                guard.mempool.remove(&tx.hash);
+                *state_nonces.entry(sender).or_insert(0) = nonce.saturating_add(1);
+                selected.push(tx);
+            }
+        }
+
+        if selected.is_empty() {
+            return Ok(None);
+        }
+
+        let (blk, receipts) = self.execute_and_seal_locked(&mut guard, selected, None, None, true)?;
+        let _ = self.block_broadcast.send(blk.clone());
+        Ok(Some((blk, receipts)))
+    }
+
     /// Submits a signed raw transaction, executes it in `revm`, seals a new block,
     /// runs Snowman fast-finality consensus, and persists to SQLite WAL when enabled.
     pub fn submit_signed_tx(&self, tx: SignedTransaction) -> Result<(Block, TransactionReceipt), EvmError> {
+        let (blk, mut receipts) = self.submit_tx_batch(vec![tx])?;
+        Ok((blk, receipts.remove(0)))
+    }
+
+    /// Executes a batch of signed transactions in a single block, runs Snowman fast-finality,
+    /// persists atomically to SQLite WAL, and broadcasts the finalized block to WS subscribers.
+    pub fn submit_tx_batch(
+        &self,
+        txs: Vec<SignedTransaction>,
+    ) -> Result<(Block, Vec<TransactionReceipt>), EvmError> {
         let mut guard = self.inner.write();
-        self.execute_and_seal_locked(&mut guard, vec![tx], None, None, true)
-            .map(|(blk, mut receipts)| (blk, receipts.remove(0)))
+        let (blk, receipts) = self.execute_and_seal_locked(&mut guard, txs, None, None, true)?;
+        let _ = self.block_broadcast.send(blk.clone());
+        Ok((blk, receipts))
     }
 
     /// Applies an external block synced from a validator peer over P2P, re-executing every transaction
@@ -558,6 +795,7 @@ impl ChainEngine {
                 .save_block(&replayed, &receipts)
                 .map_err(|e| EvmError::Storage(e.to_string()))?;
         }
+        let _ = self.block_broadcast.send(replayed);
         Ok(())
     }
 
@@ -569,6 +807,7 @@ impl ChainEngine {
         override_proposer: Option<Address>,
         persist: bool,
     ) -> Result<(Block, Vec<TransactionReceipt>), EvmError> {
+        let start_inst = Instant::now();
         let chain_id = guard.genesis.chain_id;
         let base_fee = guard.genesis.base_fee_per_gas;
         let block_gas_limit = guard.genesis.block_gas_limit;
@@ -577,7 +816,8 @@ impl ChainEngine {
         let next_num = parent.header.number + 1;
         let timestamp = override_timestamp.unwrap_or_else(|| unix_now().max(parent.header.timestamp));
 
-        // Pre-validate chain_id and nonce before touching state
+        // Pre-validate chain_id and consecutive per-sender nonces before mutating state
+        let mut expected_nonces: HashMap<Address, u64> = HashMap::new();
         for tx in &txs {
             if let Some(cid) = tx.chain_id {
                 if cid != chain_id {
@@ -587,18 +827,21 @@ impl ChainEngine {
                     });
                 }
             }
-            let expected_nonce = guard
-                .db
-                .accounts
-                .get(&tx.sender)
-                .map(|a| a.info.nonce)
-                .unwrap_or(0);
+            let expected_nonce = *expected_nonces.entry(tx.sender).or_insert_with(|| {
+                guard
+                    .db
+                    .accounts
+                    .get(&tx.sender)
+                    .map(|a| a.info.nonce)
+                    .unwrap_or(0)
+            });
             if tx.nonce != expected_nonce {
                 return Err(EvmError::InvalidNonce {
                     expected: expected_nonce,
                     got: tx.nonce,
                 });
             }
+            expected_nonces.insert(tx.sender, expected_nonce.saturating_add(1));
         }
 
         let mut cumulative_gas = 0u64;
@@ -762,6 +1005,7 @@ impl ChainEngine {
         }
 
         // Commit block, txs, receipts, and logs to in-memory indices
+        let tx_count = txs.len() as u64;
         guard.block_by_hash.insert(block_hash, next_num);
         guard.blocks.push(block.clone());
         for (idx, tx) in txs.into_iter().enumerate() {
@@ -773,6 +1017,18 @@ impl ChainEngine {
             guard.receipts.insert(r.transaction_hash, r.clone());
         }
         guard.logs.extend(pending_logs);
+
+        let elapsed_us = start_inst.elapsed().as_micros() as u64;
+        self.metrics.blocks_sealed.fetch_add(1, Ordering::Relaxed);
+        self.metrics
+            .txs_executed
+            .fetch_add(tx_count, Ordering::Relaxed);
+        self.metrics
+            .total_finality_us
+            .fetch_add(elapsed_us, Ordering::Relaxed);
+        self.metrics
+            .last_finality_us
+            .store(elapsed_us, Ordering::Relaxed);
 
         Ok((block, pending_receipts))
     }
@@ -921,5 +1177,88 @@ mod tests {
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
         let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+    }
+
+    #[test]
+    fn mempool_batches_multiple_txs_ordered_by_gas_price_and_nonce() {
+        let genesis = GenesisConfig::default_dev(999001, "Dacity Chain", "DCTY");
+        let proposer = genesis.accounts[0].address;
+        let engine = ChainEngine::new(
+            genesis.clone(),
+            proposer,
+            SnowmanConfig {
+                k: 3,
+                alpha: 2,
+                beta: 4,
+            },
+            vec![],
+        )
+        .unwrap();
+
+        let sk0 = SigningKey::from_slice(
+            &hex::decode("ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80")
+                .unwrap(),
+        )
+        .unwrap();
+        let sk1 = SigningKey::from_slice(
+            &hex::decode("59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d")
+                .unwrap(),
+        )
+        .unwrap();
+        let target: Address = "0x000000000000000000000000000000000000c0de".parse().unwrap();
+
+        // Enqueue 2 txs from sender0 (1 gwei) and 1 higher-fee tx from sender1 (5 gwei)
+        let tx0_a = SignedTransaction::sign_eip155(
+            &sk0,
+            999001,
+            0,
+            1_000_000_000,
+            21_000,
+            Some(target),
+            U256::from(100u64),
+            Bytes::new(),
+        )
+        .unwrap();
+        let tx0_b = SignedTransaction::sign_eip155(
+            &sk0,
+            999001,
+            1,
+            1_000_000_000,
+            21_000,
+            Some(target),
+            U256::from(200u64),
+            Bytes::new(),
+        )
+        .unwrap();
+        let tx1_hi = SignedTransaction::sign_eip155(
+            &sk1,
+            999001,
+            0,
+            5_000_000_000,
+            21_000,
+            Some(target),
+            U256::from(300u64),
+            Bytes::new(),
+        )
+        .unwrap();
+
+        engine.enqueue_tx(tx0_b.clone()).unwrap(); // out-of-order arrival!
+        engine.enqueue_tx(tx0_a.clone()).unwrap();
+        engine.enqueue_tx(tx1_hi.clone()).unwrap();
+
+        assert_eq!(engine.get_pending_nonce(genesis.accounts[0].address), 2);
+        assert_eq!(engine.mempool_status().pending, 3);
+
+        let (blk, receipts) = engine.produce_block_from_mempool(64).unwrap().unwrap();
+        assert_eq!(blk.header.number, 1);
+        assert_eq!(blk.transactions.len(), 3);
+        assert_eq!(receipts.len(), 3);
+        // Highest gas price tx from sender1 executed first!
+        assert_eq!(blk.transactions[0].hash, tx1_hi.hash);
+        // Sender0's txs executed in strict nonce order (0 then 1)!
+        assert_eq!(blk.transactions[1].hash, tx0_a.hash);
+        assert_eq!(blk.transactions[2].hash, tx0_b.hash);
+        assert_eq!(engine.get_balance(target), U256::from(600u64));
+        assert_eq!(engine.mempool_status().pending, 0);
     }
 }

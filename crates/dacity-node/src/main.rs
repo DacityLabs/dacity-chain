@@ -8,14 +8,15 @@ use dacity_storage::ChainStore;
 use revm::primitives::Address;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use tracing::info;
+use tracing::{info, warn};
 
 #[derive(Parser, Debug)]
 #[command(
     name = "dacity-node",
-    about = "Dacity Chain Layer 1 Validator, EVM RPC Node & Embedded Block Explorer"
+    about = "Dacity Chain Layer 1 Validator, EVM RPC Node, WebSocket & Embedded Block Explorer"
 )]
 struct Args {
     /// Numeric EIP-155 Chain ID (default: 999001 for Dacity Chain)
@@ -46,11 +47,19 @@ struct Args {
     #[arg(long, env = "DACITY_DATA_DIR")]
     data_dir: Option<PathBuf>,
 
-    /// JSON-RPC & embedded Block Explorer bind address
+    /// Block production interval in milliseconds (0 = instant single-tx sealing, >0 = priority mempool batching)
+    #[arg(long, env = "DACITY_BLOCK_INTERVAL_MS", default_value_t = 0)]
+    block_interval_ms: u64,
+
+    /// Maximum transactions packed per block when mempool batching is enabled
+    #[arg(long, env = "DACITY_MAX_TXS_PER_BLOCK", default_value_t = 512)]
+    max_txs_per_block: usize,
+
+    /// JSON-RPC, WebSocket (/ws), Metrics (/metrics) & Explorer bind address
     #[arg(long, env = "DACITY_RPC_ADDR", default_value = "127.0.0.1:9650")]
     rpc_addr: SocketAddr,
 
-    /// P2P gossip bind address
+    /// P2P gossip & Snowman poll bind address
     #[arg(long, env = "DACITY_P2P_ADDR", default_value = "127.0.0.1:9651")]
     p2p_addr: SocketAddr,
 
@@ -70,7 +79,7 @@ struct Args {
     #[arg(long, default_value_t = 4)]
     snowman_beta: u32,
 
-    /// Optional JSON deployment manifest (e.g. contracts/deployments/sepolia.json) to display in Block Explorer
+    /// Optional JSON deployment manifest (e.g. contracts/deployments/sepolia.json) to display in Explorer
     #[arg(long, env = "DACITY_DEPLOYMENT_MANIFEST")]
     deployment_manifest: Option<PathBuf>,
 
@@ -216,36 +225,63 @@ async fn main() -> anyhow::Result<()> {
     let store = match &args.data_dir {
         Some(dir) => {
             let db_path = dir.join("chain.db");
-            let st = ChainStore::open(&db_path)?;
-            Some(st)
+            Some(ChainStore::open(&db_path)?)
         }
         None => None,
     };
 
     let engine = ChainEngine::new_with_store(genesis, proposer, snowman_cfg, validators, store)?;
     let (block_tx, mut block_rx) = mpsc::unbounded_channel();
+    let block_tx = Arc::new(block_tx);
+    let mempool_mode = args.block_interval_ms > 0;
 
     let p2p_state = P2pState::new(args.validator_id.clone(), engine.clone(), peers.clone());
     let rpc_state = RpcState {
         engine: engine.clone(),
-        block_tx: Some(Arc::new(block_tx)),
+        block_tx: Some(block_tx.clone()),
         bridge_meta: load_bridge_metadata(&args),
+        mempool_mode,
+        rpc_requests: Arc::new(AtomicU64::new(0)),
+        ws_subscribers: Arc::new(AtomicU64::new(0)),
     };
 
     info!(
-        "Starting {} (chainId={}, symbol={}, validator={}, height={}, storage={}, rpc=http://{}, p2p={}, peers={:?})",
+        "Starting {} (chainId={}, symbol={}, validator={}, height={}, storage={}, mempool_mode={} ({}ms), rpc=http://{}, p2p={}, peers={:?})",
         args.chain_name,
         args.chain_id,
         args.symbol,
         args.validator_id,
         engine.block_number(),
         engine.storage_backend(),
+        mempool_mode,
+        args.block_interval_ms,
         args.rpc_addr,
         args.p2p_addr,
         peers
     );
 
-    // Block broadcast worker: gossips newly sealed blocks to peer validators
+    // Priority mempool batch block producer when --block-interval-ms > 0
+    if mempool_mode {
+        let producer_engine = engine.clone();
+        let producer_tx = block_tx.clone();
+        let interval_ms = args.block_interval_ms;
+        let max_txs = args.max_txs_per_block;
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_millis(interval_ms));
+            loop {
+                ticker.tick().await;
+                match producer_engine.produce_block_from_mempool(max_txs) {
+                    Ok(Some((block, _receipts))) => {
+                        let _ = producer_tx.send(block);
+                    }
+                    Ok(None) => {}
+                    Err(e) => warn!("Mempool block producer error: {e}"),
+                }
+            }
+        });
+    }
+
+    // Block broadcast + Snowman P2P preference polling worker
     let p2p_broadcaster = p2p_state.clone();
     tokio::spawn(async move {
         while let Some(block) = block_rx.recv().await {

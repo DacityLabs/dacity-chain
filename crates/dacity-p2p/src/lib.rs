@@ -10,7 +10,7 @@ use revm::primitives::B256;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PeerStatus {
@@ -34,6 +34,15 @@ pub struct SnowmanPollResponse {
     pub preferred_hash: B256,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct PeerPollSummary {
+    pub height: u64,
+    pub block_hash: B256,
+    pub peer_votes: usize,
+    pub total_votes: usize,
+    pub quorum_met: bool,
+}
+
 #[derive(Clone)]
 pub struct P2pState {
     pub validator_id: String,
@@ -55,13 +64,60 @@ impl P2pState {
         }
     }
 
-    /// Broadcasts a newly sealed block to all configured validator peers.
+    /// Broadcasts a newly sealed block to all configured validator peers and executes a real
+    /// cross-node Snowman preference poll round (`/p2p/poll`) to confirm peer consensus.
     pub async fn broadcast_block(&self, block: Block) {
+        if self.peers.is_empty() {
+            return;
+        }
+        self.engine.record_p2p_broadcast();
+
         for peer in self.peers.iter() {
             let url = format!("{}/p2p/gossip/block", peer.trim_end_matches('/'));
             if let Err(err) = self.client.post(&url).json(&block).send().await {
                 warn!("P2P gossip to {url} failed: {err}");
             }
+        }
+
+        let summary = self.poll_peers_snowman(&block).await;
+        debug!(
+            "Snowman P2P poll block #{} -> peer_votes={}, total_votes={}, quorum_met={}",
+            summary.height, summary.peer_votes, summary.total_votes, summary.quorum_met
+        );
+    }
+
+    /// Executes a real network Snowman poll round across connected validator peers (`POST /p2p/poll`),
+    /// counting votes matching `block.hash` and updating node consensus telemetry.
+    pub async fn poll_peers_snowman(&self, block: &Block) -> PeerPollSummary {
+        let req = SnowmanPollRequest {
+            height: block.header.number,
+            proposed_hash: block.hash,
+        };
+        let mut peer_votes = 0usize;
+
+        for peer in self.peers.iter() {
+            let poll_url = format!("{}/p2p/poll", peer.trim_end_matches('/'));
+            if let Ok(resp) = self.client.post(&poll_url).json(&req).send().await {
+                if let Ok(poll_res) = resp.json::<SnowmanPollResponse>().await {
+                    if poll_res.preferred_hash == block.hash {
+                        peer_votes += 1;
+                    }
+                }
+            }
+        }
+
+        // Local validator vote + matching remote peer votes
+        let total_votes = 1 + peer_votes;
+        let alpha = self.engine.consensus_status().alpha;
+        let quorum_met = total_votes >= alpha || self.peers.is_empty();
+        self.engine.record_peer_poll(quorum_met);
+
+        PeerPollSummary {
+            height: block.header.number,
+            block_hash: block.hash,
+            peer_votes,
+            total_votes,
+            quorum_met,
         }
     }
 

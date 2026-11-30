@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Dacity Chain — Live Layer 1 Block Explorer</title>
+<title>Dacity Chain — Explorer, Bridge, DEX &amp; Staking Workbench</title>
 <style>
   :root {
     --bg: #07050c;
@@ -11,7 +11,7 @@
     --bg-card: #140c22;
     --bg-hover: #1c1130;
     --border: rgba(255, 255, 255, 0.09);
-    --border-accent: rgba(243, 15, 151, 0.36);
+    --border-accent: rgba(243, 15, 151, 0.38);
     --pink: #f30f97;
     --pink-soft: #ff7ac8;
     --green: #4ade80;
@@ -36,14 +36,13 @@
   }
   a { color: var(--pink-soft); text-decoration: none; }
   a:hover { text-decoration: underline; }
-  .wrap { max-width: 1280px; margin: 0 auto; padding: 20px 24px 56px; }
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 20px 24px 60px; }
 
-  /* Header */
   header {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 16px; padding-bottom: 20px; border-bottom: 1px solid var(--border);
+    gap: 14px; padding-bottom: 18px; border-bottom: 1px solid var(--border);
   }
-  .brand { display: flex; align-items: center; gap: 14px; }
+  .brand { display: flex; align-items: center; gap: 13px; }
   .logo-box {
     width: 44px; height: 44px; border-radius: 12px;
     background: linear-gradient(145deg, #1b092b, #0c0615);
@@ -57,17 +56,17 @@
     display: inline-block; width: 8px; height: 8px; border-radius: 50%;
     background: var(--green); box-shadow: 0 0 10px var(--green);
   }
-  .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .search-form { display: flex; gap: 8px; flex: 1; min-width: 280px; max-width: 480px; }
+  .header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .search-form { display: flex; gap: 8px; flex: 1; min-width: 250px; max-width: 430px; }
   input, select {
     background: var(--bg-elev); color: var(--text); border: 1px solid var(--border);
-    border-radius: 10px; padding: 10px 14px; font-size: 13px; font-family: var(--mono);
+    border-radius: 10px; padding: 9px 13px; font-size: 13px; font-family: var(--mono);
     outline: none; width: 100%;
   }
-  input:focus { border-color: var(--pink); box-shadow: 0 0 0 2px rgba(243, 15, 151, 0.18); }
+  input:focus, select:focus { border-color: var(--pink); box-shadow: 0 0 0 2px rgba(243, 15, 151, 0.18); }
   button {
     cursor: pointer; border: 1px solid var(--border); background: var(--bg-card);
-    color: var(--text); padding: 10px 16px; border-radius: 10px; font-size: 13px;
+    color: var(--text); padding: 9px 14px; border-radius: 10px; font-size: 13px;
     font-weight: 600; transition: all 0.15s ease; white-space: nowrap;
   }
   button:hover { background: var(--bg-hover); border-color: var(--border-accent); }
@@ -77,50 +76,57 @@
     box-shadow: 0 4px 18px rgba(243, 15, 151, 0.32);
   }
   button.primary:hover { filter: brightness(1.08); }
+  button.cyan {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.38);
+    color: var(--cyan);
+  }
+  button.green {
+    background: rgba(74, 222, 128, 0.14);
+    border-color: rgba(74, 222, 128, 0.38);
+    color: var(--green);
+  }
 
-  /* KPI Grid */
   .kpis {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: 14px; margin: 22px 0;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    gap: 13px; margin: 20px 0;
   }
   .kpi {
     background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
-    padding: 16px 18px;
+    padding: 15px 17px;
   }
-  .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); font-weight: 700; }
-  .kpi-val { font-size: 24px; font-weight: 800; font-family: var(--mono); margin-top: 6px; }
+  .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+  .kpi-val { font-size: 22px; font-weight: 800; font-family: var(--mono); margin-top: 6px; }
   .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  /* Tabs */
-  .tabs { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+  .tab-group { display: flex; gap: 8px; flex-wrap: wrap; }
   .tab {
-    padding: 9px 16px; border-radius: 10px; font-size: 13px; font-weight: 600;
+    padding: 9px 15px; border-radius: 10px; font-size: 13px; font-weight: 600;
     background: var(--bg-elev); border: 1px solid var(--border); color: var(--muted); cursor: pointer;
   }
-  .tab.active { background: rgba(243, 15, 151, 0.14); border-color: var(--border-accent); color: var(--pink-soft); }
+  .tab.active { background: rgba(243, 15, 151, 0.15); border-color: var(--border-accent); color: var(--pink-soft); }
   .tab-panel { display: none; }
   .tab-panel.active { display: block; }
 
-  /* Cards & Tables */
   .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 18px; }
   .card {
     background: var(--bg-card); border: 1px solid var(--border); border-radius: 16px;
     overflow: hidden;
   }
   .card-head {
-    padding: 15px 20px; border-bottom: 1px solid var(--border);
-    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 18px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
   }
   .card-head h2 { font-size: 15px; font-weight: 700; }
-  .card-body { padding: 0; }
-  .card-pad { padding: 20px; }
+  .card-pad { padding: 18px; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th {
-    text-align: left; padding: 11px 16px; font-size: 11px; text-transform: uppercase;
+    text-align: left; padding: 10px 15px; font-size: 11px; text-transform: uppercase;
     letter-spacing: 0.08em; color: var(--muted); border-bottom: 1px solid var(--border);
     background: rgba(255, 255, 255, 0.015);
   }
-  td { padding: 12px 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.045); vertical-align: middle; }
+  td { padding: 11px 15px; border-bottom: 1px solid rgba(255, 255, 255, 0.045); vertical-align: middle; }
   tr:last-child td { border-bottom: none; }
   tr.clickable { cursor: pointer; }
   tr.clickable:hover td { background: var(--bg-hover); }
@@ -135,22 +141,30 @@
   .pill-err { background: rgba(248, 113, 113, 0.14); color: var(--red); border: 1px solid rgba(248, 113, 113, 0.3); }
   .pill-pink { background: rgba(243, 15, 151, 0.14); color: var(--pink-soft); border: 1px solid var(--border-accent); }
   .pill-cyan { background: rgba(56, 189, 248, 0.14); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.3); }
-  .empty { padding: 28px; text-align: center; color: var(--muted); font-size: 13px; }
+  .pill-amber { background: rgba(251, 191, 36, 0.14); color: var(--amber); border: 1px solid rgba(251, 191, 36, 0.3); }
+  .empty { padding: 26px; text-align: center; color: var(--muted); font-size: 13px; }
 
-  /* Inspector drawer */
   .inspector {
-    margin-bottom: 20px; background: var(--bg-card); border: 1px solid var(--border-accent);
+    margin-bottom: 18px; background: var(--bg-card); border: 1px solid var(--border-accent);
     border-radius: 16px; overflow: hidden; display: none;
   }
   .inspector.open { display: block; }
-  .kv-grid { display: grid; grid-template-columns: 180px 1fr; gap: 10px 16px; font-size: 13px; }
+  .kv-grid { display: grid; grid-template-columns: 185px 1fr; gap: 9px 14px; font-size: 13px; }
   .kv-key { color: var(--muted); font-weight: 600; }
   .kv-val { font-family: var(--mono); word-break: break-all; }
   .log-box {
-    margin-top: 10px; padding: 12px 14px; border-radius: 10px;
+    margin-top: 9px; padding: 11px 13px; border-radius: 10px;
     background: var(--bg-elev); border: 1px solid var(--border); font-family: var(--mono); font-size: 12px;
   }
-  .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
+  .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .quote-box {
+    margin: 10px 0 14px; padding: 11px 14px; border-radius: 10px;
+    background: rgba(243, 15, 151, 0.08); border: 1px solid var(--border-accent);
+    font-family: var(--mono); font-size: 12px; color: var(--pink-soft);
+  }
+  .status-msg { margin-top: 10px; font-family: var(--mono); font-size: 12px; word-break: break-all; }
   .toast {
     position: fixed; right: 20px; bottom: 20px; padding: 12px 18px; border-radius: 12px;
     background: #1a0d2d; border: 1px solid var(--border-accent); color: var(--text);
@@ -181,40 +195,42 @@
         </svg>
       </div>
       <div>
-        <h1 id="chainTitle">Dacity Chain Explorer</h1>
+        <h1 id="chainTitle">Dacity Chain Workbench</h1>
         <div class="brand-sub">
-          <span class="pulse"></span>
+          <span class="pulse" id="wsDot"></span>
           <span id="chainMeta">Chain ID 999001 · Snowman Fast Finality</span>
+          <span class="pill pill-ok" id="wsBadge">WS Connecting</span>
         </div>
       </div>
     </div>
 
     <form class="search-form" id="searchForm">
-      <input id="searchInput" placeholder="Search block #, tx hash (0x...), or address (0x...)" />
+      <input id="searchInput" placeholder="Block #, tx hash (0x...), or address (0x...)" />
       <button type="submit" class="primary">Inspect</button>
     </form>
 
     <div class="header-actions">
-      <button id="metamaskBtn" type="button">+ Add to MetaMask</button>
-      <button id="refreshBtn" type="button">Refresh</button>
+      <button id="connectWalletBtn" type="button" class="primary">Connect MetaMask</button>
+      <button id="addChainBtn" type="button">+ Add Chain</button>
+      <a href="/metrics" target="_blank" style="text-decoration:none;"><button type="button">/metrics ↗</button></a>
     </div>
   </header>
 
   <section class="kpis">
     <div class="kpi">
-      <div class="kpi-label">Latest Block</div>
+      <div class="kpi-label">Latest Block <span class="pill pill-ok" id="kpiModePill">Instant</span></div>
       <div class="kpi-val" id="kpiHeight">#0</div>
       <div class="kpi-sub" id="kpiFinalized">Snowman Finalized: #0</div>
     </div>
     <div class="kpi">
-      <div class="kpi-label">Transactions</div>
+      <div class="kpi-label">Transactions &amp; Mempool</div>
       <div class="kpi-val" id="kpiTxs">0</div>
-      <div class="kpi-sub" id="kpiGasPrice">Base Fee: 1 gwei</div>
+      <div class="kpi-sub" id="kpiMempool">Pending: 0 · Avg finality: 0.00ms</div>
     </div>
     <div class="kpi">
       <div class="kpi-label">Snowman Consensus</div>
       <div class="kpi-val" id="kpiSnowman">k=3 α=2 β=4</div>
-      <div class="kpi-sub" id="kpiValidators">3 active validators</div>
+      <div class="kpi-sub" id="kpiValidators">3 validators · 0 P2P polls</div>
     </div>
     <div class="kpi">
       <div class="kpi-label">Storage Engine</div>
@@ -222,9 +238,9 @@
       <div class="kpi-sub" id="kpiStoragePath">Persistent ledger</div>
     </div>
     <div class="kpi">
-      <div class="kpi-label">Cross-Chain Target</div>
-      <div class="kpi-val" style="font-size:17px; padding-top:4px;" id="kpiBridgeTarget">ETH Sepolia</div>
-      <div class="kpi-sub" id="kpiBridgeSub">Chain ID 11155111</div>
+      <div class="kpi-label">Connected Wallet</div>
+      <div class="kpi-val" style="font-size:16px; padding-top:5px;" id="kpiWallet">Not Connected</div>
+      <div class="kpi-sub" id="kpiWalletSub">Click Connect MetaMask to transact</div>
     </div>
   </section>
 
@@ -238,10 +254,17 @@
   </section>
 
   <nav class="tabs">
-    <button class="tab active" data-tab="activity">Blocks &amp; Transactions</button>
-    <button class="tab" data-tab="bridge">Cross-Chain ETH / Sepolia Bridge</button>
-    <button class="tab" data-tab="faucet">Testnet Faucet</button>
-    <button class="tab" data-tab="validators">Validators &amp; Consensus</button>
+    <div class="tab-group">
+      <button class="tab active" data-tab="activity">Explorer</button>
+      <button class="tab" data-tab="bridge">Bridge (ETH ⇄ wETH)</button>
+      <button class="tab" data-tab="dex">DEX Swap &amp; LP</button>
+      <button class="tab" data-tab="staking">Validators &amp; Staking</button>
+      <button class="tab" data-tab="faucet">Testnet Faucet</button>
+    </div>
+    <div class="form-row">
+      <button type="button" class="cyan" onclick="switchToSepolia()">Switch Sepolia</button>
+      <button type="button" class="green" onclick="switchToDacity()">Switch Dacity</button>
+    </div>
   </nav>
 
   <!-- Tab 1: Live Blocks & Txs -->
@@ -250,9 +273,9 @@
       <div class="card">
         <div class="card-head">
           <h2>Latest Blocks</h2>
-          <span class="pill pill-ok">Auto-refresh 3s</span>
+          <span class="pill pill-ok" id="streamStatusPill">Live Stream</span>
         </div>
-        <div class="card-body">
+        <div>
           <table>
             <thead><tr><th>Block</th><th>Hash</th><th>Txs</th><th>Gas Used</th><th>Status</th></tr></thead>
             <tbody id="blocksTbody"><tr><td colspan="5" class="empty">Loading blocks...</td></tr></tbody>
@@ -265,7 +288,7 @@
           <h2>Latest Transactions</h2>
           <span class="pill pill-pink">EVM + revm</span>
         </div>
-        <div class="card-body">
+        <div>
           <table>
             <thead><tr><th>Tx Hash</th><th>From → To</th><th>Value</th><th>Status</th></tr></thead>
             <tbody id="txsTbody"><tr><td colspan="4" class="empty">No transactions yet</td></tr></tbody>
@@ -275,55 +298,184 @@
     </div>
   </div>
 
-  <!-- Tab 2: Cross-Chain ETH / Sepolia Bridge -->
+  <!-- Tab 2: Interactive Cross-Chain Bridge -->
   <div class="tab-panel" id="tab-bridge">
     <div class="grid-2">
       <div class="card">
         <div class="card-head">
-          <h2>Canonical ETH ↔ Dacity Bridge Deployment</h2>
+          <h2>1. Deposit ETH → Dacity Chain wETH</h2>
           <span class="pill pill-cyan" id="sepoliaBadge">Sepolia 11155111</span>
         </div>
-        <div class="card-pad" id="bridgeContractsBox">
-          <div class="empty">Loading bridge metadata...</div>
+        <div class="card-pad">
+          <div class="field">
+            <label>Amount (Native ETH on Sepolia / Ethereum)</label>
+            <input id="bridgeDepositAmt" value="0.01" placeholder="0.01" />
+          </div>
+          <div class="field">
+            <label>Recipient Address on Dacity Chain (defaults to connected wallet)</label>
+            <input id="bridgeDepositTo" placeholder="0x..." />
+          </div>
+          <button type="button" class="primary" onclick="bridgeDepositEth()">Lock ETH on Ethereum Vault</button>
+          <div class="status-msg" id="bridgeDepositStatus"></div>
         </div>
       </div>
 
       <div class="card">
         <div class="card-head">
-          <h2>Live 1:1 Solvency &amp; Zero-Cost Testnet Flow</h2>
-          <span class="pill pill-ok">1:1 Backed</span>
+          <h2>2. Withdraw wETH → Real Native ETH</h2>
+          <span class="pill pill-pink">1:1 Burn &amp; Unlock</span>
         </div>
         <div class="card-pad">
-          <div class="kv-grid" id="solvencyGrid">
-            <div class="kv-key">Bridge Model</div>
-            <div class="kv-val">Threshold ECDSA Lock/Mint &amp; Burn/Unlock</div>
-            <div class="kv-key">One-Click Cashout</div>
-            <div class="kv-val">DacityAMM.swapNativeAndBridgeToETH() → Native ETH</div>
-            <div class="kv-key">Sepolia Vault ETH</div>
-            <div class="kv-val" id="liveVaultEth">— (configure --eth-vault &amp; --sepolia-rpc)</div>
-            <div class="kv-key">Dacity wETH Supply</div>
-            <div class="kv-val" id="liveWethSupply">— (configure --dacity-weth)</div>
-            <div class="kv-key">Deploy to Sepolia</div>
-            <div class="kv-val">cd contracts &amp;&amp; npm run deploy:sepolia</div>
+          <div class="field">
+            <label>Amount (wETH on Dacity Chain)</label>
+            <input id="bridgeWithdrawAmt" value="0.005" placeholder="0.005" />
           </div>
+          <div class="field">
+            <label>Recipient Address on Ethereum / Sepolia</label>
+            <input id="bridgeWithdrawTo" placeholder="0x..." />
+          </div>
+          <button type="button" class="primary" onclick="bridgeWithdrawEth()">Burn wETH &amp; Unlock ETH</button>
+          <div class="status-msg" id="bridgeWithdrawStatus"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:18px;">
+      <div class="card-head">
+        <h2>Canonical Bridge Contracts &amp; Live 1:1 Solvency</h2>
+        <span class="pill pill-ok">1:1 Backed Reserve</span>
+      </div>
+      <div class="card-pad">
+        <div class="kv-grid" id="bridgeContractsBox"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab 3: Interactive DEX Swap & LP -->
+  <div class="tab-panel" id="tab-dex">
+    <div class="card" style="margin-bottom:18px;">
+      <div class="card-head">
+        <h2>DacityAMM Pool Reserves (DCTY / wETH · 0.30% LP Fee)</h2>
+        <span class="pill pill-pink" id="ammPricePill">Price: —</span>
+      </div>
+      <div class="card-pad">
+        <div class="kv-grid">
+          <div class="kv-key">Native DCTY Reserve</div><div class="kv-val" id="ammResNative">—</div>
+          <div class="kv-key">Bridged wETH Reserve</div><div class="kv-val" id="ammResWeth">—</div>
+          <div class="kv-key">Total LP Shares</div><div class="kv-val" id="ammTotalShares">—</div>
+          <div class="kv-key">Your LP Shares / wETH</div><div class="kv-val" id="ammUserBal">Connect wallet to view</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>One-Click Cashout: DCTY → Real ETH</h2>
+          <span class="pill pill-ok">Atomic 1 Tx</span>
+        </div>
+        <div class="card-pad">
+          <div class="field">
+            <label>Sell Native DCTY</label>
+            <input id="swapBridgeIn" value="100" oninput="refreshSwapQuote()" />
+          </div>
+          <div class="field">
+            <label>ETH Recipient on Ethereum / Sepolia</label>
+            <input id="swapBridgeRecipient" placeholder="0x..." />
+          </div>
+          <div class="quote-box" id="swapBridgeQuote">Estimated output: — ETH (1% slippage protection)</div>
+          <div class="form-row">
+            <button type="button" class="primary" onclick="execSwapAndBridge()">Swap DCTY → Real ETH</button>
+            <button type="button" onclick="execLocalSwapNativeToWeth()">Swap DCTY → Local wETH</button>
+          </div>
+          <div class="status-msg" id="swapStatus"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Provide / Remove Liquidity (Earn 0.30% Fees)</h2>
+          <span class="pill pill-cyan">Permissionless LP</span>
+        </div>
+        <div class="card-pad">
+          <div class="field">
+            <label>Native DCTY to Deposit</label>
+            <input id="lpNativeAmt" value="100" />
+          </div>
+          <div class="field">
+            <label>Bridged wETH to Deposit (requires Approve)</label>
+            <input id="lpWethAmt" value="0.005" />
+          </div>
+          <div class="form-row">
+            <button type="button" class="cyan" onclick="approveWethForAmm()">1. Approve wETH</button>
+            <button type="button" class="primary" onclick="execAddLiquidity()">2. Add Liquidity</button>
+            <button type="button" onclick="execRemoveAllLiquidity()">Remove My LP</button>
+          </div>
+          <div class="status-msg" id="lpStatus"></div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Tab 3: Faucet -->
+  <!-- Tab 4: Validators & On-Chain Staking -->
+  <div class="tab-panel" id="tab-staking">
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>On-Chain Validator Staking (ValidatorStaking.sol)</h2>
+          <span class="pill pill-ok" id="stakingStatsPill">Loading...</span>
+        </div>
+        <div class="card-pad">
+          <div class="kv-grid" style="margin-bottom:14px;">
+            <div class="kv-key">Total Staked</div><div class="kv-val" id="stakingTotal">—</div>
+            <div class="kv-key">Minimum Bond</div><div class="kv-val" id="stakingMin">—</div>
+            <div class="kv-key">Registered Operators</div><div class="kv-val" id="stakingCount">—</div>
+          </div>
+          <div class="field">
+            <label>Validator Node ID</label>
+            <input id="stakeNodeId" value="validator-community-1" />
+          </div>
+          <div class="field">
+            <label>Stake Amount (DCTY)</label>
+            <input id="stakeAmt" value="1000" />
+          </div>
+          <div class="form-row">
+            <button type="button" class="primary" onclick="execRegisterValidator()">Register &amp; Stake</button>
+            <button type="button" class="green" onclick="execAddStake()">Add Stake</button>
+            <button type="button" onclick="execExitValidator()">Exit &amp; Unbond</button>
+          </div>
+          <div class="status-msg" id="stakeStatus"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Active Snowman Consensus Validators</h2>
+          <span class="pill pill-pink" id="valCountPill">0 Validators</span>
+        </div>
+        <div>
+          <table>
+            <thead><tr><th>Validator ID</th><th>Operator Address</th><th>Weight</th><th>P2P</th></tr></thead>
+            <tbody id="validatorsTbody"><tr><td colspan="4" class="empty">Loading validators...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab 5: Faucet -->
   <div class="tab-panel" id="tab-faucet">
-    <div class="card" style="max-width: 680px;">
+    <div class="card" style="max-width: 700px;">
       <div class="card-head">
         <h2>Dacity Chain Testnet Faucet</h2>
         <span class="pill pill-pink">Free Testnet DCTY</span>
       </div>
       <div class="card-pad">
         <p style="color:var(--muted); font-size:13px;">
-          Instantly mint native testnet <strong id="faucetSym">DCTY</strong> to any EVM address via <code>dacity_faucet</code>. Credits are persisted in SQLite WAL when <code>--data-dir</code> is enabled.
+          Instantly mint native testnet <strong id="faucetSym">DCTY</strong> to any EVM address via <code>dacity_faucet</code>. Persisted in SQLite WAL when <code>--data-dir</code> is enabled.
         </p>
-        <div class="form-row">
-          <input id="faucetAddr" placeholder="0x recipient address (e.g. 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266)" style="flex:2; min-width:260px;" />
+        <div class="form-row" style="margin-top:12px;">
+          <input id="faucetAddr" placeholder="0x recipient address" style="flex:2; min-width:260px;" />
           <select id="faucetAmt" style="flex:1; min-width:130px;">
             <option value="10">10 DCTY</option>
             <option value="100" selected>100 DCTY</option>
@@ -332,23 +484,7 @@
           </select>
           <button type="button" class="primary" id="faucetBtn">Mint DCTY</button>
         </div>
-        <div id="faucetResult" style="margin-top:14px; font-family:var(--mono); font-size:13px; color:var(--green);"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Tab 4: Validators -->
-  <div class="tab-panel" id="tab-validators">
-    <div class="card">
-      <div class="card-head">
-        <h2>Active Snowman Validator Set</h2>
-        <span class="pill pill-ok" id="valCountPill">0 Validators</span>
-      </div>
-      <div class="card-body">
-        <table>
-          <thead><tr><th>Validator ID</th><th>Operator Address</th><th>Stake Weight</th><th>P2P Endpoint</th></tr></thead>
-          <tbody id="validatorsTbody"><tr><td colspan="4" class="empty">Loading validators...</td></tr></tbody>
-        </table>
+        <div id="faucetResult" class="status-msg" style="color:var(--green);"></div>
       </div>
     </div>
   </div>
@@ -357,35 +493,71 @@
 <div class="toast" id="toast"></div>
 
 <script>
-let OVERVIEW = null;
+// Exact verified 4-byte Solidity function selectors
+const SEL = {
+  lock: '0x282d3fdf',                      // lock(address,uint256)
+  withdrawToEthereum: '0x2aec2755',        // withdrawToEthereum(address,uint256,uint256)
+  approve: '0x095ea7b3',                   // approve(address,uint256)
+  balanceOf: '0x70a08231',                 // balanceOf(address)
+  totalSupply: '0x18160ddd',               // totalSupply()
+  reserveNative: '0xbf36b536',             // reserveNative()
+  reserveWeth: '0xd1f3f188',               // reserveWeth()
+  totalShares: '0x3a98ef39',               // totalShares()
+  shares: '0xce7c2ac2',                    // shares(address)
+  swapNativeAndBridgeToETH: '0xcf3ee3a6',  // swapNativeAndBridgeToETH(uint256,address,uint256)
+  swapNativeForWeth: '0x66dba28c',         // swapNativeForWeth(uint256)
+  addLiquidity: '0x51c6590a',              // addLiquidity(uint256)
+  removeLiquidity: '0x9c8f9f23',           // removeLiquidity(uint256)
+  registerValidator: '0xa416aa06',         // registerValidator(string)
+  addStake: '0x5a627dbc',                  // addStake()
+  exitValidator: '0xb4669217',             // exitValidator()
+  totalStaked: '0x817b1cd2',               // totalStaked()
+  minStake: '0x375b3c0a',                  // minStake()
+  validatorCount: '0x0f43a677',            // validatorCount()
+};
 
+let OVERVIEW = null;
+let WALLET_ADDR = null;
+let WALLET_CHAIN_ID = null;
+let AMM_STATE = { resNative: 0n, resWeth: 0n, totalShares: 0n, userShares: 0n, userWeth: 0n };
+
+function pad32(hexNoPrefix) {
+  return hexNoPrefix.replace(/^0x/i, '').toLowerCase().padStart(64, '0');
+}
+function encUint(n) { return pad32(BigInt(n).toString(16)); }
+function encAddr(a) { return pad32(a.replace(/^0x/i, '')); }
+function encString(str) {
+  const bytes = new TextEncoder().encode(str);
+  const lenWord = encUint(bytes.length);
+  const hex = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+  const paddedLen = Math.ceil(hex.length / 64) * 64 || 64;
+  return encUint(32) + lenWord + hex.padEnd(paddedLen, '0');
+}
+function parseEtherStr(s) {
+  const clean = String(s || '0').trim();
+  const [whole, frac = ''] = clean.split('.');
+  const fracPadded = (frac + '000000000000000000').slice(0, 18);
+  return BigInt(whole || '0') * 1000000000000000000n + BigInt(fracPadded);
+}
 function shortHex(h, n = 6) {
   if (!h || h.length <= n * 2 + 4) return h || '—';
   return h.slice(0, n + 2) + '…' + h.slice(-n);
 }
-
-function formatWei(weiDecOrHex, symbol = 'DCTY') {
+function formatWei(weiDecOrHex, symbol = 'DCTY', decimals = 6) {
   try {
     const val = BigInt(weiDecOrHex || '0');
     const whole = val / 1000000000000000000n;
-    const rem = (val % 1000000000000000000n).toString().padStart(18, '0').slice(0, 6).replace(/0+$/, '');
+    const rem = (val % 1000000000000000000n).toString().padStart(18, '0').slice(0, decimals).replace(/0+$/, '');
     return rem ? `${whole}.${rem} ${symbol}` : `${whole} ${symbol}`;
-  } catch {
-    return `${weiDecOrHex} wei`;
-  }
+  } catch { return `${weiDecOrHex} wei`; }
 }
-
 function showToast(msg) {
   const el = document.getElementById('toast');
   el.textContent = msg;
   el.classList.add('show');
-  setTimeout(() => el.classList.remove('show'), 3200);
+  setTimeout(() => el.classList.remove('show'), 3600);
 }
-
-function closeInspector() {
-  document.getElementById('inspector').classList.remove('open');
-}
-
+function closeInspector() { document.getElementById('inspector').classList.remove('open'); }
 function openInspector(title, html) {
   document.getElementById('inspectorTitle').textContent = title;
   document.getElementById('inspectorBody').innerHTML = html;
@@ -404,40 +576,250 @@ async function rpcCall(url, method, params = []) {
   return j.result;
 }
 
-async function loadOverview() {
-  const res = await fetch('/api/overview');
-  OVERVIEW = await res.json();
-  const sym = OVERVIEW.symbol || 'DCTY';
+/* ==================== MetaMask Integration ==================== */
+async function connectMetaMask() {
+  if (!window.ethereum) {
+    return showToast('MetaMask not detected — install MetaMask or use CLI scripts');
+  }
+  try {
+    const accts = await window.ethereum.request({ method: 'eth_requestAccounts' });
+    WALLET_ADDR = accts[0];
+    const cidHex = await window.ethereum.request({ method: 'eth_chainId' });
+    WALLET_CHAIN_ID = parseInt(cidHex, 16);
+    updateWalletUI();
+    await loadContractLiveData();
+    showToast('Wallet connected: ' + shortHex(WALLET_ADDR, 5));
+  } catch (e) {
+    showToast('Connect failed: ' + e.message);
+  }
+}
 
-  document.getElementById('chainTitle').textContent = `${OVERVIEW.chainName} Explorer`;
-  document.getElementById('chainMeta').textContent = `Chain ID ${OVERVIEW.chainId} · Snowman Fast Finality`;
-  document.getElementById('kpiHeight').textContent = `#${OVERVIEW.blockNumber}`;
-  document.getElementById('kpiFinalized').textContent = `Snowman Finalized: #${OVERVIEW.consensus.finalized_height}`;
-  document.getElementById('kpiTxs').textContent = String(OVERVIEW.totalTransactions);
-  document.getElementById('kpiGasPrice').textContent = `Base Fee: ${(OVERVIEW.baseFeePerGas / 1e9).toFixed(2)} gwei`;
-  document.getElementById('kpiSnowman').textContent = `k=${OVERVIEW.consensus.k} α=${OVERVIEW.consensus.alpha} β=${OVERVIEW.consensus.beta}`;
-  document.getElementById('kpiValidators').textContent = `${OVERVIEW.validators.length} active validators`;
-  document.getElementById('faucetSym').textContent = sym;
+function updateWalletUI() {
+  if (!WALLET_ADDR) return;
+  document.getElementById('connectWalletBtn').textContent = shortHex(WALLET_ADDR, 4);
+  document.getElementById('kpiWallet').textContent = shortHex(WALLET_ADDR, 5);
+  const netName = WALLET_CHAIN_ID === 11155111 ? 'Ethereum Sepolia'
+    : (OVERVIEW && WALLET_CHAIN_ID === OVERVIEW.chainId) ? OVERVIEW.chainName
+    : `Chain #${WALLET_CHAIN_ID}`;
+  document.getElementById('kpiWalletSub').textContent = `Active network: ${netName}`;
+  for (const id of ['bridgeDepositTo', 'bridgeWithdrawTo', 'swapBridgeRecipient', 'faucetAddr']) {
+    const inp = document.getElementById(id);
+    if (inp && !inp.value) inp.value = WALLET_ADDR;
+  }
+}
 
-  const isSqlite = OVERVIEW.storageBackend.startsWith('sqlite');
-  document.getElementById('kpiStorage').textContent = isSqlite ? 'SQLite WAL' : 'In-Memory';
-  document.getElementById('kpiStoragePath').textContent = OVERVIEW.storageBackend;
+async function switchToDacity() {
+  if (!window.ethereum || !OVERVIEW) return showToast('MetaMask not detected');
+  const hexCid = '0x' + OVERVIEW.chainId.toString(16);
+  try {
+    await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: hexCid }] });
+  } catch {
+    await window.ethereum.request({
+      method: 'wallet_addEthereumChain',
+      params: [{
+        chainId: hexCid,
+        chainName: OVERVIEW.chainName,
+        nativeCurrency: { name: OVERVIEW.symbol, symbol: OVERVIEW.symbol, decimals: 18 },
+        rpcUrls: [window.location.origin],
+        blockExplorerUrls: [window.location.origin]
+      }]
+    });
+  }
+  WALLET_CHAIN_ID = OVERVIEW.chainId;
+  updateWalletUI();
+  showToast('Switched MetaMask to ' + OVERVIEW.chainName);
+}
 
-  const b = OVERVIEW.bridge || {};
-  document.getElementById('kpiBridgeTarget').textContent = b.ethChainId === 11155111 ? 'ETH Sepolia' : `ETH Chain #${b.ethChainId || 11155111}`;
-  document.getElementById('kpiBridgeSub').textContent = b.ethVault ? `Vault ${shortHex(b.ethVault, 5)}` : 'Ready for Sepolia deploy';
-  document.getElementById('sepoliaBadge').textContent = `ETH Chain ${b.ethChainId || 11155111}`;
+async function switchToSepolia() {
+  if (!window.ethereum) return showToast('MetaMask not detected');
+  const ethCid = (OVERVIEW?.bridge?.ethChainId) || 11155111;
+  const hexCid = '0x' + ethCid.toString(16);
+  try {
+    await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: hexCid }] });
+  } catch {
+    await window.ethereum.request({
+      method: 'wallet_addEthereumChain',
+      params: [{
+        chainId: hexCid,
+        chainName: ethCid === 11155111 ? 'Ethereum Sepolia' : `Ethereum #${ethCid}`,
+        nativeCurrency: { name: 'ETH', symbol: 'ETH', decimals: 18 },
+        rpcUrls: [OVERVIEW?.bridge?.ethRpcUrl || 'https://ethereum-sepolia-rpc.publicnode.com'],
+        blockExplorerUrls: ethCid === 11155111 ? ['https://sepolia.etherscan.io'] : []
+      }]
+    });
+  }
+  WALLET_CHAIN_ID = ethCid;
+  updateWalletUI();
+  showToast('Switched MetaMask to Chain #' + ethCid);
+}
 
-  // Validators table
-  document.getElementById('valCountPill').textContent = `${OVERVIEW.validators.length} Validators`;
-  document.getElementById('validatorsTbody').innerHTML = OVERVIEW.validators.map(v => `
-    <tr>
-      <td class="mono">${v.id}</td>
-      <td><span class="hash" onclick="inspectAddress('${v.address}')">${v.address}</span></td>
-      <td class="mono">${v.stake}</td>
-      <td class="mono" style="color:var(--muted)">${v.p2p_url || 'local'}</td>
-    </tr>
-  `).join('') || '<tr><td colspan="4" class="empty">No validators configured</td></tr>';
+async function sendMetaMaskTx(to, data, valueWei = 0n, expectedChainId = null) {
+  if (!WALLET_ADDR) await connectMetaMask();
+  if (!WALLET_ADDR) throw new Error('Connect MetaMask first');
+  if (!to) throw new Error('Contract address not configured — pass --deployment-manifest or env flags to dacity-node');
+  if (expectedChainId && WALLET_CHAIN_ID !== expectedChainId) {
+    if (expectedChainId === OVERVIEW.chainId) await switchToDacity();
+    else await switchToSepolia();
+  }
+  return window.ethereum.request({
+    method: 'eth_sendTransaction',
+    params: [{
+      from: WALLET_ADDR,
+      to,
+      data,
+      value: '0x' + valueWei.toString(16)
+    }]
+  });
+}
+
+/* ==================== Bridge Actions ==================== */
+async function bridgeDepositEth() {
+  const st = document.getElementById('bridgeDepositStatus');
+  try {
+    const b = OVERVIEW?.bridge || {};
+    const amt = parseEtherStr(document.getElementById('bridgeDepositAmt').value);
+    const to = (document.getElementById('bridgeDepositTo').value || WALLET_ADDR || '').trim();
+    const data = SEL.lock + encAddr(to) + encUint(OVERVIEW.chainId);
+    const txHash = await sendMetaMaskTx(b.ethVault, data, amt, b.ethChainId || 11155111);
+    const link = (b.ethChainId === 11155111) ? `https://sepolia.etherscan.io/tx/${txHash}` : null;
+    st.style.color = 'var(--green)';
+    st.innerHTML = link ? `Locked! <a href="${link}" target="_blank">View on Sepolia Etherscan ↗</a>` : `Locked! Tx: ${txHash}`;
+  } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; }
+}
+
+async function bridgeWithdrawEth() {
+  const st = document.getElementById('bridgeWithdrawStatus');
+  try {
+    const b = OVERVIEW?.bridge || {};
+    const amt = parseEtherStr(document.getElementById('bridgeWithdrawAmt').value);
+    const to = (document.getElementById('bridgeWithdrawTo').value || WALLET_ADDR || '').trim();
+    const data = SEL.withdrawToEthereum + encAddr(to) + encUint(amt) + encUint(b.ethChainId || 11155111);
+    const txHash = await sendMetaMaskTx(b.dacityBridge, data, 0n, OVERVIEW.chainId);
+    st.style.color = 'var(--green)';
+    st.textContent = `Withdrawal burned on Dacity Chain! Tx: ${txHash} — Relayer will unlock native ETH shortly.`;
+  } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; }
+}
+
+/* ==================== DEX Swap & LP Actions ==================== */
+function refreshSwapQuote() {
+  const box = document.getElementById('swapBridgeQuote');
+  try {
+    const amtIn = parseEtherStr(document.getElementById('swapBridgeIn').value);
+    if (AMM_STATE.resNative === 0n || AMM_STATE.resWeth === 0n || amtIn === 0n) {
+      box.textContent = 'Estimated output: pool not yet seeded';
+      return 0n;
+    }
+    const inFee = amtIn * 997n;
+    const out = (inFee * AMM_STATE.resWeth) / (AMM_STATE.resNative * 1000n + inFee);
+    box.textContent = `Estimated output: ${formatWei(out, 'ETH', 8)} (min w/ 1% slippage: ${formatWei((out * 99n) / 100n, 'ETH', 8)})`;
+    return out;
+  } catch { box.textContent = 'Invalid amount'; return 0n; }
+}
+
+async function execSwapAndBridge() {
+  const st = document.getElementById('swapStatus');
+  try {
+    const b = OVERVIEW?.bridge || {};
+    const amtIn = parseEtherStr(document.getElementById('swapBridgeIn').value);
+    const estOut = refreshSwapQuote();
+    const minOut = (estOut * 99n) / 100n;
+    const rec = (document.getElementById('swapBridgeRecipient').value || WALLET_ADDR || '').trim();
+    const data = SEL.swapNativeAndBridgeToETH + encUint(minOut) + encAddr(rec) + encUint(b.ethChainId || 11155111);
+    const txHash = await sendMetaMaskTx(b.dacityAmm, data, amtIn, OVERVIEW.chainId);
+    st.style.color = 'var(--green)';
+    st.textContent = `1-Click Swap & Bridge sent! Tx: ${txHash}`;
+  } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; }
+}
+
+async function execLocalSwapNativeToWeth() {
+  const st = document.getElementById('swapStatus');
+  try {
+    const b = OVERVIEW?.bridge || {};
+    const amtIn = parseEtherStr(document.getElementById('swapBridgeIn').value);
+    const minOut = (refreshSwapQuote() * 99n) / 100n;
+    const data = SEL.swapNativeForWeth + encUint(minOut);
+    const txHash = await sendMetaMaskTx(b.dacityAmm, data, amtIn, OVERVIEW.chainId);
+    st.style.color = 'var(--green)';
+    st.textContent = `Swapped DCTY → local wETH! Tx: ${txHash}`;
+  } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; }
+}
+
+async function approveWethForAmm() {
+  const st = document.getElementById('lpStatus');
+  try {
+    const b = OVERVIEW?.bridge || {};
+    const wethAmt = parseEtherStr(document.getElementById('lpWethAmt').value);
+    const data = SEL.approve + encAddr(b.dacityAmm) + encUint(wethAmt);
+    const txHash = await sendMetaMaskTx(b.dacityWeth, data, 0n, OVERVIEW.chainId);
+    st.style.color = 'var(--green)';
+    st.textContent = `Approved wETH for DacityAMM! Tx: ${txHash}`;
+  } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; }
+}
+
+async function execAddLiquidity() {
+  const st = document.getElementById('lpStatus');
+  try {
+    const b = OVERVIEW?.bridge || {};
+    const nativeAmt = parseEtherStr(document.getElementById('lpNativeAmt').value);
+    const wethAmt = parseEtherStr(document.getElementById('lpWethAmt').value);
+    const data = SEL.addLiquidity + encUint(wethAmt);
+    const txHash = await sendMetaMaskTx(b.dacityAmm, data, nativeAmt, OVERVIEW.chainId);
+    st.style.color = 'var(--green)';
+    st.textContent = `Liquidity added! Tx: ${txHash}`;
+  } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; }
+}
+
+async function execRemoveAllLiquidity() {
+  const st = document.getElementById('lpStatus');
+  try {
+    const b = OVERVIEW?.bridge || {};
+    if (AMM_STATE.userShares === 0n) throw new Error('You hold 0 LP shares');
+    const data = SEL.removeLiquidity + encUint(AMM_STATE.userShares);
+    const txHash = await sendMetaMaskTx(b.dacityAmm, data, 0n, OVERVIEW.chainId);
+    st.style.color = 'var(--green)';
+    st.textContent = `Removed LP shares! Tx: ${txHash}`;
+  } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; }
+}
+
+/* ==================== Staking Actions ==================== */
+async function execRegisterValidator() {
+  const st = document.getElementById('stakeStatus');
+  try {
+    const b = OVERVIEW?.bridge || {};
+    const nodeId = document.getElementById('stakeNodeId').value.trim();
+    const amt = parseEtherStr(document.getElementById('stakeAmt').value);
+    const data = SEL.registerValidator + encString(nodeId);
+    const txHash = await sendMetaMaskTx(b.validatorStaking, data, amt, OVERVIEW.chainId);
+    st.style.color = 'var(--green)';
+    st.textContent = `Validator registered! Tx: ${txHash}`;
+  } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; }
+}
+
+async function execAddStake() {
+  const st = document.getElementById('stakeStatus');
+  try {
+    const b = OVERVIEW?.bridge || {};
+    const amt = parseEtherStr(document.getElementById('stakeAmt').value);
+    const txHash = await sendMetaMaskTx(b.validatorStaking, SEL.addStake, amt, OVERVIEW.chainId);
+    st.style.color = 'var(--green)';
+    st.textContent = `Additional stake bonded! Tx: ${txHash}`;
+  } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; }
+}
+
+async function execExitValidator() {
+  const st = document.getElementById('stakeStatus');
+  try {
+    const b = OVERVIEW?.bridge || {};
+    const txHash = await sendMetaMaskTx(b.validatorStaking, SEL.exitValidator, 0n, OVERVIEW.chainId);
+    st.style.color = 'var(--green)';
+    st.textContent = `Exited validator & unbonded stake! Tx: ${txHash}`;
+  } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; }
+}
+
+/* ==================== Live Chain Data & WebSocket ==================== */
+async function loadContractLiveData() {
+  const b = OVERVIEW?.bridge || {};
+  const sym = OVERVIEW?.symbol || 'DCTY';
 
   // Bridge contracts box
   const scanBase = (b.ethChainId === 11155111) ? 'https://sepolia.etherscan.io/address/' : null;
@@ -448,30 +830,113 @@ async function loadOverview() {
     ? `<span class="hash" onclick="inspectAddress('${addr}')">${addr}</span>`
     : '<span style="color:var(--muted)">Not configured</span>';
 
-  document.getElementById('bridgeContractsBox').innerHTML = `
-    <div class="kv-grid">
-      <div class="kv-key">Ethereum RPC</div><div class="kv-val">${b.ethRpcUrl || 'https://ethereum-sepolia-rpc.publicnode.com'}</div>
-      <div class="kv-key">EthereumBridgeVault</div><div class="kv-val">${ethVaultHtml}</div>
-      <div class="kv-key">DacityBridge</div><div class="kv-val">${addrLink(b.dacityBridge)}</div>
-      <div class="kv-key">WrappedETH (wETH)</div><div class="kv-val">${addrLink(b.dacityWeth)}</div>
-      <div class="kv-key">DacityAMM (DCTY/wETH)</div><div class="kv-val">${addrLink(b.dacityAmm)}</div>
-      <div class="kv-key">ValidatorStaking</div><div class="kv-val">${addrLink(b.validatorStaking)}</div>
-    </div>
-  `;
-
-  // Query live wETH supply & Sepolia Vault ETH if configured
+  let vaultEthText = '—';
+  let wethSupplyText = '—';
   if (b.dacityWeth) {
     try {
-      const supplyHex = await rpcCall('/', 'eth_call', [{ to: b.dacityWeth, data: '0x18160ddd' }, 'latest']);
-      document.getElementById('liveWethSupply').textContent = formatWei(supplyHex, 'wETH');
+      const hex = await rpcCall('/', 'eth_call', [{ to: b.dacityWeth, data: SEL.totalSupply }, 'latest']);
+      wethSupplyText = formatWei(hex, 'wETH', 8);
     } catch {}
   }
   if (b.ethVault && b.ethRpcUrl) {
     try {
-      const balHex = await rpcCall(b.ethRpcUrl, 'eth_getBalance', [b.ethVault, 'latest']);
-      document.getElementById('liveVaultEth').textContent = formatWei(balHex, 'ETH');
+      const hex = await rpcCall(b.ethRpcUrl, 'eth_getBalance', [b.ethVault, 'latest']);
+      vaultEthText = formatWei(hex, 'ETH', 8);
     } catch {}
   }
+
+  document.getElementById('bridgeContractsBox').innerHTML = `
+    <div class="kv-key">Ethereum RPC</div><div class="kv-val">${b.ethRpcUrl || 'https://ethereum-sepolia-rpc.publicnode.com'}</div>
+    <div class="kv-key">EthereumBridgeVault</div><div class="kv-val">${ethVaultHtml}</div>
+    <div class="kv-key">Vault Native ETH Backing</div><div class="kv-val"><strong>${vaultEthText}</strong></div>
+    <div class="kv-key">DacityBridge</div><div class="kv-val">${addrLink(b.dacityBridge)}</div>
+    <div class="kv-key">WrappedETH (wETH)</div><div class="kv-val">${addrLink(b.dacityWeth)} · Supply: <strong>${wethSupplyText}</strong></div>
+    <div class="kv-key">DacityAMM (DCTY/wETH)</div><div class="kv-val">${addrLink(b.dacityAmm)}</div>
+    <div class="kv-key">ValidatorStaking</div><div class="kv-val">${addrLink(b.validatorStaking)}</div>
+  `;
+
+  // AMM reserves
+  if (b.dacityAmm) {
+    try {
+      const [rn, rw, ts] = await Promise.all([
+        rpcCall('/', 'eth_call', [{ to: b.dacityAmm, data: SEL.reserveNative }, 'latest']),
+        rpcCall('/', 'eth_call', [{ to: b.dacityAmm, data: SEL.reserveWeth }, 'latest']),
+        rpcCall('/', 'eth_call', [{ to: b.dacityAmm, data: SEL.totalShares }, 'latest']),
+      ]);
+      AMM_STATE.resNative = BigInt(rn || '0x0');
+      AMM_STATE.resWeth = BigInt(rw || '0x0');
+      AMM_STATE.totalShares = BigInt(ts || '0x0');
+      document.getElementById('ammResNative').textContent = formatWei(AMM_STATE.resNative, sym, 4);
+      document.getElementById('ammResWeth').textContent = formatWei(AMM_STATE.resWeth, 'wETH', 6);
+      document.getElementById('ammTotalShares').textContent = formatWei(AMM_STATE.totalShares, 'LP', 6);
+      if (AMM_STATE.resNative > 0n && AMM_STATE.resWeth > 0n) {
+        const rate = Number(AMM_STATE.resNative) / Number(AMM_STATE.resWeth);
+        document.getElementById('ammPricePill').textContent = `1 ETH ≈ ${rate.toFixed(1)} ${sym}`;
+      }
+      if (WALLET_ADDR) {
+        const [sh, wb] = await Promise.all([
+          rpcCall('/', 'eth_call', [{ to: b.dacityAmm, data: SEL.shares + encAddr(WALLET_ADDR) }, 'latest']),
+          b.dacityWeth ? rpcCall('/', 'eth_call', [{ to: b.dacityWeth, data: SEL.balanceOf + encAddr(WALLET_ADDR) }, 'latest']) : '0x0',
+        ]);
+        AMM_STATE.userShares = BigInt(sh || '0x0');
+        AMM_STATE.userWeth = BigInt(wb || '0x0');
+        document.getElementById('ammUserBal').textContent = `${formatWei(AMM_STATE.userShares, 'LP', 6)} · ${formatWei(AMM_STATE.userWeth, 'wETH', 6)}`;
+      }
+      refreshSwapQuote();
+    } catch {}
+  }
+
+  // ValidatorStaking stats
+  if (b.validatorStaking) {
+    try {
+      const [ts, ms, vc] = await Promise.all([
+        rpcCall('/', 'eth_call', [{ to: b.validatorStaking, data: SEL.totalStaked }, 'latest']),
+        rpcCall('/', 'eth_call', [{ to: b.validatorStaking, data: SEL.minStake }, 'latest']),
+        rpcCall('/', 'eth_call', [{ to: b.validatorStaking, data: SEL.validatorCount }, 'latest']),
+      ]);
+      document.getElementById('stakingTotal').textContent = formatWei(ts, sym, 2);
+      document.getElementById('stakingMin').textContent = formatWei(ms, sym, 2);
+      document.getElementById('stakingCount').textContent = String(BigInt(vc || '0x0'));
+      document.getElementById('stakingStatsPill').textContent = `${BigInt(vc || '0x0')} On-Chain`;
+    } catch {}
+  } else {
+    document.getElementById('stakingStatsPill').textContent = 'Deploy Staking';
+  }
+}
+
+async function loadOverview() {
+  const res = await fetch('/api/overview');
+  OVERVIEW = await res.json();
+  const sym = OVERVIEW.symbol || 'DCTY';
+  const m = OVERVIEW.metrics || {};
+
+  document.getElementById('chainTitle').textContent = `${OVERVIEW.chainName} Workbench`;
+  document.getElementById('chainMeta').textContent = `Chain ID ${OVERVIEW.chainId} · Snowman Fast Finality`;
+  document.getElementById('kpiHeight').textContent = `#${OVERVIEW.blockNumber}`;
+  document.getElementById('kpiFinalized').textContent = `Snowman Finalized: #${OVERVIEW.consensus.finalized_height}`;
+  document.getElementById('kpiModePill').textContent = OVERVIEW.mempoolMode ? 'Batched Mempool' : 'Instant Seal';
+  document.getElementById('kpiTxs').textContent = String(OVERVIEW.totalTransactions);
+  document.getElementById('kpiMempool').textContent = `Pending: ${OVERVIEW.mempool?.pending || 0} · ${(m.avg_finality_ms || 0).toFixed(2)}ms avg`;
+  document.getElementById('kpiSnowman').textContent = `k=${OVERVIEW.consensus.k} α=${OVERVIEW.consensus.alpha} β=${OVERVIEW.consensus.beta}`;
+  document.getElementById('kpiValidators').textContent = `${OVERVIEW.validators.length} validators · ${m.peer_polls_total || 0} P2P polls`;
+  document.getElementById('faucetSym').textContent = sym;
+
+  const isSqlite = OVERVIEW.storageBackend.startsWith('sqlite');
+  document.getElementById('kpiStorage').textContent = isSqlite ? 'SQLite WAL' : 'In-Memory';
+  document.getElementById('kpiStoragePath').textContent = OVERVIEW.storageBackend;
+  document.getElementById('sepoliaBadge').textContent = `ETH Chain ${OVERVIEW.bridge?.ethChainId || 11155111}`;
+
+  document.getElementById('valCountPill').textContent = `${OVERVIEW.validators.length} Validators`;
+  document.getElementById('validatorsTbody').innerHTML = OVERVIEW.validators.map(v => `
+    <tr>
+      <td class="mono">${v.id}</td>
+      <td><span class="hash" onclick="inspectAddress('${v.address}')">${v.address}</span></td>
+      <td class="mono">${v.stake}</td>
+      <td class="mono" style="color:var(--muted)">${v.p2p_url || 'local'}</td>
+    </tr>
+  `).join('') || '<tr><td colspan="4" class="empty">No validators</td></tr>';
+
+  await loadContractLiveData();
 }
 
 async function loadActivity() {
@@ -518,14 +983,14 @@ async function inspectBlock(id) {
       <div class="kv-key">Gas Used / Limit</div><div class="kv-val">${Number(b.gasUsed).toLocaleString()} / ${Number(b.gasLimit).toLocaleString()}</div>
       <div class="kv-key">Consensus</div><div class="kv-val"><span class="pill pill-ok">Snowman Finalized</span></div>
     </div>
-    <h3 style="margin-top:16px; font-size:13px; color:var(--muted);">TRANSACTIONS (${b.transactions.length})</h3>
+    <h3 style="margin-top:14px; font-size:12px; color:var(--muted);">TRANSACTIONS (${b.transactions.length})</h3>
     ${txsHtml}
   `);
 }
 
 async function inspectTx(hash) {
   const res = await fetch(`/api/tx/${encodeURIComponent(hash)}`);
-  if (!res.ok) return showToast(`Transaction not found`);
+  if (!res.ok) return showToast('Transaction not found');
   const t = await res.json();
   const sym = OVERVIEW?.symbol || 'DCTY';
   const logsHtml = (t.logs || []).map(l => `
@@ -547,14 +1012,14 @@ async function inspectTx(hash) {
       <div class="kv-key">Gas Used</div><div class="kv-val">${Number(t.gasUsed).toLocaleString()}</div>
       <div class="kv-key">Nonce / Type</div><div class="kv-val">${t.nonce} (type ${t.txType})</div>
     </div>
-    <h3 style="margin-top:16px; font-size:13px; color:var(--muted);">EVENT LOGS (${(t.logs || []).length})</h3>
+    <h3 style="margin-top:14px; font-size:12px; color:var(--muted);">DECODED EVENT LOGS (${(t.logs || []).length})</h3>
     ${logsHtml}
   `);
 }
 
 async function inspectAddress(addr) {
   const res = await fetch(`/api/address/${encodeURIComponent(addr)}`);
-  if (!res.ok) return showToast(`Invalid address`);
+  if (!res.ok) return showToast('Invalid address');
   const a = await res.json();
   const sym = OVERVIEW?.symbol || 'DCTY';
   const txsHtml = (a.recentTransactions || []).map(t =>
@@ -568,9 +1033,37 @@ async function inspectAddress(addr) {
       <div class="kv-key">Native Balance</div><div class="kv-val"><strong>${formatWei(a.balanceWei, sym)}</strong></div>
       <div class="kv-key">Nonce</div><div class="kv-val">${a.nonce}</div>
     </div>
-    <h3 style="margin-top:16px; font-size:13px; color:var(--muted);">RECENT TRANSACTIONS (${(a.recentTransactions || []).length})</h3>
+    <h3 style="margin-top:14px; font-size:12px; color:var(--muted);">RECENT TRANSACTIONS (${(a.recentTransactions || []).length})</h3>
     ${txsHtml}
   `);
+}
+
+/* ==================== Live WebSocket Subscription (/ws) ==================== */
+function connectWebSocket() {
+  try {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+    ws.onopen = () => {
+      document.getElementById('wsBadge').textContent = 'WS LIVE';
+      document.getElementById('wsBadge').className = 'pill pill-ok';
+      document.getElementById('streamStatusPill').textContent = 'WS newHeads';
+      ws.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_subscribe', params: ['newHeads'] }));
+    };
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.method === 'eth_subscription') {
+          loadOverview();
+          loadActivity();
+        }
+      } catch {}
+    };
+    ws.onclose = () => {
+      document.getElementById('wsBadge').textContent = 'Polling 4s';
+      document.getElementById('wsBadge').className = 'pill pill-amber';
+      setTimeout(connectWebSocket, 5000);
+    };
+  } catch {}
 }
 
 document.querySelectorAll('.tab').forEach(btn => {
@@ -609,31 +1102,14 @@ document.getElementById('faucetBtn').addEventListener('click', async () => {
   }
 });
 
-document.getElementById('metamaskBtn').addEventListener('click', async () => {
-  if (!window.ethereum || !OVERVIEW) return showToast('MetaMask not detected — add RPC: ' + window.location.origin);
-  try {
-    await window.ethereum.request({
-      method: 'wallet_addEthereumChain',
-      params: [{
-        chainId: '0x' + OVERVIEW.chainId.toString(16),
-        chainName: OVERVIEW.chainName,
-        nativeCurrency: { name: OVERVIEW.symbol, symbol: OVERVIEW.symbol, decimals: 18 },
-        rpcUrls: [window.location.origin],
-        blockExplorerUrls: [window.location.origin]
-      }]
-    });
-    showToast('Dacity Chain added to MetaMask!');
-  } catch (e) {
-    showToast(e.message);
-  }
-});
-
-document.getElementById('refreshBtn').addEventListener('click', () => { loadOverview(); loadActivity(); });
+document.getElementById('connectWalletBtn').addEventListener('click', connectMetaMask);
+document.getElementById('addChainBtn').addEventListener('click', switchToDacity);
 
 async function boot() {
   await loadOverview();
   await loadActivity();
-  setInterval(() => { loadOverview(); loadActivity(); }, 3000);
+  connectWebSocket();
+  setInterval(() => { loadOverview(); loadActivity(); }, 4000);
 }
 boot();
 </script>

@@ -1,16 +1,22 @@
 use axum::{
-    extract::{Path, Query, State},
-    http::StatusCode,
-    response::Html,
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        Path, Query, State,
+    },
+    http::{header, StatusCode},
+    response::{Html, IntoResponse},
     routing::get,
     Json, Router,
 };
 use dacity_evm::{CallRequest, ChainEngine, LogFilter};
 use dacity_primitives::{keccak256, Block, SignedTransaction, StoredLog, TransactionReceipt};
+use futures_util::{SinkExt, StreamExt};
 use revm::primitives::{Address, Bytes, B256, U256};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tower_http::cors::CorsLayer;
@@ -88,6 +94,9 @@ pub struct RpcState {
     pub engine: ChainEngine,
     pub block_tx: Option<Arc<mpsc::UnboundedSender<Block>>>,
     pub bridge_meta: BridgeExplorerMetadata,
+    pub mempool_mode: bool,
+    pub rpc_requests: Arc<AtomicU64>,
+    pub ws_subscribers: Arc<AtomicU64>,
 }
 
 fn hex_u64(v: u64) -> String {
@@ -355,7 +364,19 @@ fn dispatch(state: &RpcState, req: JsonRpcRequest) -> JsonRpcResponse {
         },
         "eth_getTransactionCount" => {
             match params.first().ok_or("missing address".to_string()).and_then(parse_address) {
-                Ok(addr) => JsonRpcResponse::ok(id, json!(hex_u64(engine.get_nonce(addr)))),
+                Ok(addr) => {
+                    let is_pending = params
+                        .get(1)
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.eq_ignore_ascii_case("pending"))
+                        .unwrap_or(false);
+                    let nonce = if is_pending {
+                        engine.get_pending_nonce(addr)
+                    } else {
+                        engine.get_nonce(addr)
+                    };
+                    JsonRpcResponse::ok(id, json!(hex_u64(nonce)))
+                }
                 Err(e) => JsonRpcResponse::err(id, -32602, e),
             }
         }
@@ -404,14 +425,21 @@ fn dispatch(state: &RpcState, req: JsonRpcRequest) -> JsonRpcResponse {
                 Err(e) => return JsonRpcResponse::err(id, -32000, e.to_string()),
             };
             let tx_hash = tx.hash;
-            match engine.submit_signed_tx(tx) {
-                Ok((block, _receipt)) => {
-                    if let Some(sender) = &state.block_tx {
-                        let _ = sender.send(block);
-                    }
-                    JsonRpcResponse::ok(id, json!(hex_b256(tx_hash)))
+            if state.mempool_mode {
+                match engine.enqueue_tx(tx) {
+                    Ok(h) => JsonRpcResponse::ok(id, json!(hex_b256(h))),
+                    Err(e) => JsonRpcResponse::err(id, -32000, e.to_string()),
                 }
-                Err(e) => JsonRpcResponse::err(id, -32000, e.to_string()),
+            } else {
+                match engine.submit_signed_tx(tx) {
+                    Ok((block, _receipt)) => {
+                        if let Some(sender) = &state.block_tx {
+                            let _ = sender.send(block);
+                        }
+                        JsonRpcResponse::ok(id, json!(hex_b256(tx_hash)))
+                    }
+                    Err(e) => JsonRpcResponse::err(id, -32000, e.to_string()),
+                }
             }
         }
         "eth_getTransactionByHash" => {
@@ -507,6 +535,9 @@ fn dispatch(state: &RpcState, req: JsonRpcRequest) -> JsonRpcResponse {
         "dacity_validators" => {
             JsonRpcResponse::ok(id, serde_json::to_value(engine.validators()).unwrap_or(Value::Null))
         }
+        "dacity_mempoolStatus" => {
+            JsonRpcResponse::ok(id, serde_json::to_value(engine.mempool_status()).unwrap_or(Value::Null))
+        }
         "dacity_faucet" => {
             let addr = params.first().ok_or("missing address".to_string()).and_then(parse_address);
             let amt = params
@@ -526,6 +557,7 @@ fn dispatch(state: &RpcState, req: JsonRpcRequest) -> JsonRpcResponse {
 }
 
 async fn handle_rpc(State(state): State<RpcState>, Json(payload): Json<Value>) -> Json<Value> {
+    state.rpc_requests.fetch_add(1, Ordering::Relaxed);
     if let Some(batch) = payload.as_array() {
         let mut responses = Vec::with_capacity(batch.len());
         for item in batch {
@@ -574,8 +606,7 @@ fn known_event_name(topic0: Option<&B256>) -> Option<&'static str> {
         ("Approval(address,address,uint256)", "Approval"),
         ("LiquidityAdded(address,uint256,uint256,uint256)", "LiquidityAdded"),
         ("LiquidityRemoved(address,uint256,uint256,uint256)", "LiquidityRemoved"),
-        ("SwappedNativeToWETH(address,uint256,uint256)", "SwappedNativeToWETH"),
-        ("SwappedWETHToNative(address,uint256,uint256)", "SwappedWETHToNative"),
+        ("Swapped(address,bool,uint256,uint256)", "Swapped"),
         ("SwappedAndBridgedToETH(address,address,uint256,uint256,bytes32)", "SwappedAndBridgedToETH"),
         ("ValidatorRegistered(address,string,uint256)", "ValidatorRegistered"),
         ("StakeIncreased(address,uint256,uint256)", "StakeIncreased"),
@@ -612,6 +643,10 @@ async fn handle_api_overview(State(state): State<RpcState>) -> Json<Value> {
         "totalTransactions": engine.total_tx_count(),
         "baseFeePerGas": engine.base_fee(),
         "storageBackend": engine.storage_backend(),
+        "mempoolMode": state.mempool_mode,
+        "mempool": engine.mempool_status(),
+        "metrics": engine.metrics_snapshot(),
+        "wsSubscribers": state.ws_subscribers.load(Ordering::Relaxed),
         "consensus": engine.consensus_status(),
         "validators": engine.validators(),
         "bridge": state.bridge_meta
@@ -796,10 +831,238 @@ async fn handle_api_address(
     })))
 }
 
+async fn handle_metrics(State(state): State<RpcState>) -> impl IntoResponse {
+    let engine = &state.engine;
+    let cs = engine.consensus_status();
+    let m = engine.metrics_snapshot();
+    let mp = engine.mempool_status();
+    let latest = engine.latest_block();
+    let rpc_reqs = state.rpc_requests.load(Ordering::Relaxed);
+    let ws_subs = state.ws_subscribers.load(Ordering::Relaxed);
+
+    let body = format!(
+        "# HELP dacity_block_height Latest block height.\n\
+         # TYPE dacity_block_height gauge\n\
+         dacity_block_height {}\n\
+         # HELP dacity_snowman_finalized_height Highest Snowman finalized block height.\n\
+         # TYPE dacity_snowman_finalized_height gauge\n\
+         dacity_snowman_finalized_height {}\n\
+         # HELP dacity_total_transactions Total committed transactions.\n\
+         # TYPE dacity_total_transactions counter\n\
+         dacity_total_transactions {}\n\
+         # HELP dacity_mempool_pending Pending transactions in mempool.\n\
+         # TYPE dacity_mempool_pending gauge\n\
+         dacity_mempool_pending {}\n\
+         # HELP dacity_p2p_peer_polls_total Total Snowman cross-node P2P poll rounds.\n\
+         # TYPE dacity_p2p_peer_polls_total counter\n\
+         dacity_p2p_peer_polls_total {}\n\
+         # HELP dacity_p2p_quorum_commits_total Snowman P2P polls achieving quorum.\n\
+         # TYPE dacity_p2p_quorum_commits_total counter\n\
+         dacity_p2p_quorum_commits_total {}\n\
+         # HELP dacity_p2p_blocks_broadcast_total Total blocks broadcast over P2P.\n\
+         # TYPE dacity_p2p_blocks_broadcast_total counter\n\
+         dacity_p2p_blocks_broadcast_total {}\n\
+         # HELP dacity_rpc_requests_total Total JSON-RPC requests handled.\n\
+         # TYPE dacity_rpc_requests_total counter\n\
+         dacity_rpc_requests_total {}\n\
+         # HELP dacity_ws_subscribers_active Active WebSocket connections.\n\
+         # TYPE dacity_ws_subscribers_active gauge\n\
+         dacity_ws_subscribers_active {}\n\
+         # HELP dacity_last_block_tx_count Transaction count in latest block.\n\
+         # TYPE dacity_last_block_tx_count gauge\n\
+         dacity_last_block_tx_count {}\n\
+         # HELP dacity_last_block_gas_used Gas used in latest block.\n\
+         # TYPE dacity_last_block_gas_used gauge\n\
+         dacity_last_block_gas_used {}\n\
+         # HELP dacity_avg_finality_ms Average block execution and Snowman finality latency in milliseconds.\n\
+         # TYPE dacity_avg_finality_ms gauge\n\
+         dacity_avg_finality_ms {:.4}\n\
+         # HELP dacity_last_finality_ms Most recent block finality latency in milliseconds.\n\
+         # TYPE dacity_last_finality_ms gauge\n\
+         dacity_last_finality_ms {:.4}\n",
+        latest.header.number,
+        cs.finalized_height,
+        engine.total_tx_count(),
+        mp.pending,
+        m.peer_polls_total,
+        m.peer_quorum_commits,
+        m.p2p_blocks_broadcast,
+        rpc_reqs,
+        ws_subs,
+        latest.transactions.len(),
+        latest.header.gas_used,
+        m.avg_finality_ms,
+        m.last_finality_ms,
+    );
+
+    (
+        [(
+            header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )],
+        body,
+    )
+}
+
+#[derive(Debug, Clone)]
+enum WsSubscription {
+    NewHeads,
+    Logs {
+        addresses: Vec<Address>,
+        topic0: Option<B256>,
+    },
+}
+
+async fn handle_ws(ws: WebSocketUpgrade, State(state): State<RpcState>) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| run_ws_session(socket, state))
+}
+
+async fn run_ws_session(socket: WebSocket, state: RpcState) {
+    state.ws_subscribers.fetch_add(1, Ordering::Relaxed);
+    let (mut ws_tx, mut ws_rx) = socket.split();
+    let mut block_rx = state.engine.subscribe_blocks();
+    let mut subs: HashMap<String, WsSubscription> = HashMap::new();
+    let mut next_sub_id: u64 = 1;
+
+    loop {
+        tokio::select! {
+            incoming = ws_rx.next() => {
+                let Some(Ok(msg)) = incoming else { break; };
+                match msg {
+                    Message::Text(text) => {
+                        state.rpc_requests.fetch_add(1, Ordering::Relaxed);
+                        let resp_val = match serde_json::from_str::<JsonRpcRequest>(&text) {
+                            Ok(req) => {
+                                let id = req.id.clone().unwrap_or(Value::Null);
+                                let params = req.params.as_array().cloned().unwrap_or_default();
+                                match req.method.as_str() {
+                                    "eth_subscribe" => {
+                                        let kind = params.first().and_then(|v| v.as_str()).unwrap_or("");
+                                        let sub_id = format!("0x{next_sub_id:x}");
+                                        next_sub_id += 1;
+                                        match kind {
+                                            "newHeads" => {
+                                                subs.insert(sub_id.clone(), WsSubscription::NewHeads);
+                                                serde_json::to_value(JsonRpcResponse::ok(id, json!(sub_id))).unwrap()
+                                            }
+                                            "logs" => {
+                                                let mut addresses = Vec::new();
+                                                let mut topic0 = None;
+                                                if let Some(f) = params.get(1).and_then(|v| v.as_object()) {
+                                                    if let Some(a) = f.get("address") {
+                                                        if let Ok(addr) = parse_address(a) {
+                                                            addresses.push(addr);
+                                                        } else if let Some(arr) = a.as_array() {
+                                                            for item in arr {
+                                                                if let Ok(addr) = parse_address(item) {
+                                                                    addresses.push(addr);
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    if let Some(t0) = f.get("topics").and_then(|v| v.as_array()).and_then(|a| a.first()) {
+                                                        topic0 = parse_b256(t0).ok();
+                                                    }
+                                                }
+                                                subs.insert(sub_id.clone(), WsSubscription::Logs { addresses, topic0 });
+                                                serde_json::to_value(JsonRpcResponse::ok(id, json!(sub_id))).unwrap()
+                                            }
+                                            other => serde_json::to_value(JsonRpcResponse::err(
+                                                id,
+                                                -32602,
+                                                format!("Unsupported subscription type: {other}"),
+                                            )).unwrap(),
+                                        }
+                                    }
+                                    "eth_unsubscribe" => {
+                                        let sub_id = params.first().and_then(|v| v.as_str()).unwrap_or("");
+                                        let removed = subs.remove(sub_id).is_some();
+                                        serde_json::to_value(JsonRpcResponse::ok(id, json!(removed))).unwrap()
+                                    }
+                                    _ => serde_json::to_value(dispatch(&state, req)).unwrap(),
+                                }
+                            }
+                            Err(e) => serde_json::to_value(JsonRpcResponse::err(
+                                Value::Null,
+                                -32700,
+                                format!("Invalid JSON-RPC payload: {e}"),
+                            )).unwrap(),
+                        };
+                        if ws_tx.send(Message::Text(resp_val.to_string().into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    Message::Close(_) => break,
+                    Message::Ping(p) => {
+                        let _ = ws_tx.send(Message::Pong(p)).await;
+                    }
+                    _ => {}
+                }
+            }
+            blk_res = block_rx.recv() => {
+                let Ok(block) = blk_res else { continue; };
+                for (sub_id, kind) in &subs {
+                    match kind {
+                        WsSubscription::NewHeads => {
+                            let head = json!({
+                                "number": hex_u64(block.header.number),
+                                "hash": hex_b256(block.hash),
+                                "parentHash": hex_b256(block.header.parent_hash),
+                                "timestamp": hex_u64(block.header.timestamp),
+                                "gasLimit": hex_u64(block.header.gas_limit),
+                                "gasUsed": hex_u64(block.header.gas_used),
+                                "baseFeePerGas": hex_u128(block.header.base_fee_per_gas),
+                                "miner": hex_addr(block.header.proposer),
+                                "stateRoot": hex_b256(block.header.state_root),
+                                "transactionsRoot": hex_b256(block.header.transactions_root),
+                                "receiptsRoot": hex_b256(block.header.receipts_root),
+                                "txCount": block.transactions.len()
+                            });
+                            let notif = json!({
+                                "jsonrpc": "2.0",
+                                "method": "eth_subscription",
+                                "params": { "subscription": sub_id, "result": head }
+                            });
+                            if ws_tx.send(Message::Text(notif.to_string().into())).await.is_err() {
+                                break;
+                            }
+                        }
+                        WsSubscription::Logs { addresses, topic0 } => {
+                            let logs = state.engine.get_logs(&LogFilter {
+                                from_block: Some(block.header.number),
+                                to_block: Some(block.header.number),
+                                addresses: addresses.clone(),
+                                topics: match topic0 {
+                                    Some(t) => vec![Some(vec![*t])],
+                                    None => vec![],
+                                },
+                            });
+                            for log in logs {
+                                let notif = json!({
+                                    "jsonrpc": "2.0",
+                                    "method": "eth_subscription",
+                                    "params": { "subscription": sub_id, "result": format_log(&log) }
+                                });
+                                if ws_tx.send(Message::Text(notif.to_string().into())).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    state.ws_subscribers.fetch_sub(1, Ordering::Relaxed);
+}
+
 pub fn build_rpc_router(state: RpcState) -> Router {
     Router::new()
         .route("/", get(handle_explorer_html).post(handle_rpc))
         .route("/explorer", get(handle_explorer_html))
+        .route("/ws", get(handle_ws))
+        .route("/metrics", get(handle_metrics))
         .route("/health", get(handle_health))
         .route("/api/overview", get(handle_api_overview))
         .route("/api/blocks", get(handle_api_blocks))
@@ -813,7 +1076,7 @@ pub fn build_rpc_router(state: RpcState) -> Router {
 
 pub async fn serve_rpc(addr: SocketAddr, state: RpcState) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    info!("Dacity JSON-RPC 2.0 & Live Explorer listening on http://{addr}");
+    info!("Dacity JSON-RPC 2.0, WebSocket (/ws), Metrics (/metrics) & Explorer listening on http://{addr}");
     axum::serve(listener, build_rpc_router(state)).await?;
     Ok(())
 }

@@ -96,9 +96,12 @@ cargo run --bin dacity-relayer -- \
 ```bash
 cd contracts
 npm run demo:sepolia
+
+# Export Standard-JSON-Input for 1-click Etherscan Sepolia contract verification
+npm run export:verify
 ```
 
-Or run the entire persistent node + explorer + Sepolia relayer stack with Docker:
+Or run the entire persistent node + workbench + Sepolia relayer stack with Docker:
 
 ```bash
 docker compose -f docker/docker-compose.sepolia.yml up --build

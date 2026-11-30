@@ -8,14 +8,15 @@ Dacity Chain is a modular Layer 1 EVM blockchain written from scratch in Rust, c
 
 ```mermaid
 flowchart TD
-    NODE["dacity-node\n(Validator CLI Binary)"]
-    RPC["dacity-rpc\n(JSON-RPC 2.0 + Embedded Explorer)"]
-    P2P["dacity-p2p\n(Block Gossip & Snowman Poll)"]
-    EVM["dacity-evm\n(revm Execution & Deterministic Replay)"]
+    NODE["dacity-node\n(Validator CLI + Mempool Producer)"]
+    RPC["dacity-rpc\n(JSON-RPC 2.0 + WS /ws + /metrics + Workbench)"]
+    P2P["dacity-p2p\n(Block Gossip & Snowman Network Poll)"]
+    EVM["dacity-evm\n(revm + Priority Mempool + Replay)"]
     STOR["dacity-storage\n(SQLite WAL ChainStore & RelayerStore)"]
     CONS["dacity-consensus\n(Snowman Fast-Finality)"]
     PRIM["dacity-primitives\n(RLP, secp256k1, Blocks, Genesis)"]
     REL["dacity-relayer\n(Sepolia / ETH Quorum Relayer)"]
+    BENCH["dacity-bench\n(Real secp256k1 TPS & Finality Bench)"]
 
     NODE --> RPC & P2P & EVM & STOR
     RPC --> EVM
@@ -23,6 +24,7 @@ flowchart TD
     EVM --> CONS & PRIM & STOR
     CONS --> PRIM
     REL --> PRIM & STOR
+    BENCH --> RPC & EVM
 ```
 
 ### 1. `dacity-primitives`
@@ -41,17 +43,22 @@ flowchart TD
 - **`ChainStore` (`<data-dir>/chain.db`)**: Atomically persists genesis metadata, finalized blocks, indexed transaction receipts, and height-ordered faucet credits so restarted validators deterministically replay every block through `revm` with bit-identical block hashes and EVM storage.
 - **`RelayerStore` (`--state-db`)**: Persists last scanned block cursors for Ethereum and Dacity Chain plus processed `depositId` / `withdrawalId` sets for idempotent crash recovery.
 
-### 4. `dacity-evm`
+### 4. `dacity-evm` (EVM Execution & Priority Mempool)
 - Embeds `revm` to execute standard Solidity smart contracts (`CREATE`, `CALL`, `STATICCALL`, gas metering, event logs, revert handling).
-- Maintains deterministic blocks, transaction receipts, and indexed event logs (`eth_getLogs`) with deterministic P2P block replay and SQLite boot recovery.
+- Includes a priority **transaction mempool** ordering multi-sender transactions by highest `gas_price` while strictly preserving contiguous per-sender nonces (`eth_getTransactionCount(..., "pending")`), packing up to `--max-txs-per-block` transactions into a single finalized block when `--block-interval-ms > 0`.
+- Maintains deterministic blocks, transaction receipts, indexed event logs (`eth_getLogs`), atomic finality latency metrics, and live block broadcast channels.
 
-### 5. `dacity-p2p`
-- Lightweight validator gossip & Snowman poll HTTP/TCP layer (`/p2p/status`, `/p2p/blocks/{n}`, `/p2p/poll`, `/p2p/gossip/block`) synchronizing state across multi-node clusters.
+### 5. `dacity-p2p` (Block Gossip & Cross-Node Snowman Network Polling)
+- Validator gossip & real network Snowman preference polling (`/p2p/status`, `/p2p/blocks/{n}`, `/p2p/poll`, `/p2p/gossip/block`) broadcasting newly sealed blocks, collecting remote peer Snowman votes, and recording network poll/quorum telemetry.
 
-### 6. `dacity-rpc` (JSON-RPC 2.0 + Embedded Live Block Explorer)
-- Full Ethereum JSON-RPC 2.0 compatibility (`POST /`, single & batch requests) so MetaMask, `ethers.js`, `viem`, and Foundry work natively, plus `dacity_consensusStatus`, `dacity_validators`, and `dacity_faucet`.
-- Embedded real-time **Block Explorer UI** (`GET /` & `GET /explorer`) and REST APIs (`/health`, `/api/overview`, `/api/blocks`, `/api/blocks/{id}`, `/api/txs`, `/api/tx/{hash}`, `/api/address/{addr}`) with automatic bridge/AMM/staking event decoding, universal search, 1-click MetaMask network registration, built-in Testnet Faucet, and live Sepolia bridge solvency display.
+### 6. `dacity-rpc` (JSON-RPC 2.0, WebSocket, Prometheus & All-in-One Workbench)
+- Full Ethereum JSON-RPC 2.0 (`POST /`, single & batch requests) + `dacity_consensusStatus`, `dacity_validators`, `dacity_mempoolStatus`, `dacity_faucet`.
+- **WebSocket Subscriptions (`GET /ws`)**: Standard `eth_subscribe("newHeads")` and `eth_subscribe("logs", filter)` + `eth_unsubscribe` streaming real-time finality notifications.
+- **Prometheus Metrics (`GET /metrics`)**: Exposes block height, Snowman finalized height, mempool depth, P2P polls, RPC request counters, active WebSocket subscribers, and block finality latency.
+- **Embedded DApp Workbench (`GET /`)**: Zero-CDN dark-mode web UI combining live Block Explorer, MetaMask Bridge (`ETH ⇄ wETH`), DEX Swap & LP (`DacityAMM`), Validator Staking (`ValidatorStaking`), and Testnet Faucet.
 
 ### 7. `dacity-relayer`
-- Production-ready Rust cross-chain daemon watching `Locked` events on `EthereumBridgeVault` (Ethereum Sepolia / Mainnet / Local) and `WithdrawalInitiated` events on `DacityBridge`.
-- Supports bounded chunked `eth_getLogs` scanning (`--max-log-range`), confirmation depth (`--eth-confirmations`), dynamic gas pricing (`eth_gasPrice × 1.25` clamped by floor/cap), `eth_estimateGas`, pending nonces, SQLite cursor checkpoints, on-chain idempotency pre-checks, and `--check-only` connectivity verification.
+- Production-ready Rust cross-chain daemon watching `Locked` events on `EthereumBridgeVault` (Ethereum Sepolia / Mainnet / Local) and `WithdrawalInitiated` events on `DacityBridge`, with bounded chunked `eth_getLogs`, confirmation depth, dynamic gas pricing, `eth_estimateGas`, pending nonces, SQLite cursor checkpoints, on-chain idempotency pre-checks, and `--check-only` verification.
+
+### 8. `dacity-bench`
+- Standalone Rust benchmark binary firing real signed secp256k1 EIP-155 transactions concurrently from multiple wallets over HTTP JSON-RPC to measure real sustained **TPS**, blocks/txs packing density, and **p50 / p95 / p99 Snowman confirmation latency**.
