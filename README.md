@@ -5,7 +5,8 @@
 <h1 align="center">Dacity Chain</h1>
 
 <p align="center">
-  An open-source, modular Layer 1 EVM blockchain built from scratch in Rust with Snowman fast-finality consensus, priority mempool batching, SQLite WAL persistence, WebSocket subscriptions, Prometheus metrics, an embedded MetaMask DApp Workbench, and native cross-chain ETH settlement (Ethereum Sepolia ready).
+  <strong>Quit your job. Sell your house. Move to Dacity.</strong><br/>
+  Open-source Layer 1 EVM blockchain &amp; cross-chain settlement protocol — built from scratch in Rust with Snowman fast-finality consensus, priority mempool batching, SQLite WAL persistence, WebSocket subscriptions, Prometheus metrics, an embedded MetaMask DApp Workbench, and verified cross-chain ETH settlement.
 </p>
 
 <p align="center">
