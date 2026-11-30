@@ -19,43 +19,52 @@
 </p>
 
 <p align="center">
-  <a href="#vision">Vision</a> ·
+  <a href="#what-is-dacity">What is Dacity?</a> ·
+  <a href="#design-goals">Design Goals</a> ·
   <a href="#architecture">Architecture</a> ·
-  <a href="#quickstart">Quickstart</a> ·
+  <a href="#getting-started">Getting Started</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
-  <a href="#roadmap">Roadmap</a> ·
+  <a href="#roadmap--open-issues">Roadmap</a> ·
   <a href="#contributing">Contributing</a>
 </p>
 
 ---
 
-## Vision
+## What is Dacity?
 
-Modern digital life runs on rented land — closed platforms, reversible accounts, arbitrary rent-seeking, and fragile financial rails. **Dacity** is an open, borderless digital city designed to replace rented platforms with real ownership, transparent markets, and sovereign coordination.
+> *"Quit your job. Sell your house. Move to Dacity."*
 
-**Dacity Chain is the base layer for everything built in Dacity.**
+Modern digital life runs on rented land — accounts that platforms can revoke overnight, creator and builder economies taxed by opaque gatekeepers, and identities trapped inside closed databases.
 
-Rather than launching as an application on top of someone else's sequencer, Dacity starts from first principles with an independent, high-throughput Layer 1 EVM blockchain written in pure Rust:
+**Dacity** is an open, borderless digital city and parallel on-chain economy built for people who want permanent ownership over their identity, work, property, native markets, and collective governance.
 
-- **Sovereign Base Layer (`DCTY`)** — Dedicated chain state (`Chain ID 999001`), native gas economics, deterministic replay from genesis, and zero reliance on centralized sequencers.
-- **Sub-Second Fast Finality** — Snowman probabilistic consensus with multi-validator quorum attestations and live cross-node P2P preference polling.
-- **Native EVM Compatibility** — Full bytecode execution via `revm`, standard Ethereum JSON-RPC 2.0, WebSocket subscriptions (`eth_subscribe`), and drop-in compatibility with MetaMask, Solidity, Foundry, Hardhat, ethers, and viem.
-- **Everything-in-One Node Experience** — Every node ships with SQLite WAL persistence, Prometheus `/metrics`, and a zero-CDN embedded Block Explorer & Workbench UI for inspecting blocks, staking, swapping native liquidity, and testing contracts locally.
-- **Modular Protocol Primitives** — On-chain validator staking (`ValidatorStaking`), native constant-product liquidity (`DacityAMM`), and optional external settlement rails (`EthereumBridgeVault` / `DacityBridge`) for bringing external capital into the Dacity economy.
+**Dacity Chain is the foundation for all of it.** Every resident identity (`.dacity`), digital property deed, native market, community district, and city treasury decision settles on this independent, high-throughput Layer 1 EVM blockchain.
+
+---
+
+## Design Goals
+
+Dacity Chain is engineered from first principles in Rust so the city owns its entire stack down to consensus and execution:
+
+- **Sovereign Base Layer (`DCTY`)** — Independent Layer 1 state (`Chain ID 999001`), native gas currency, deterministic genesis-to-tip replay, and zero reliance on centralized sequencers or third-party platforms.
+- **Sub-Second Fast Finality** — Snowman probabilistic consensus with stake-weighted validator sets, cryptographic quorum certificates, and live cross-node P2P preference polling.
+- **Drop-In EVM Compatibility** — Full EVM bytecode execution powered by `revm`, Ethereum JSON-RPC 2.0, and WebSocket subscriptions (`eth_subscribe`), compatible out of the box with MetaMask, Solidity, Foundry, Hardhat, ethers, and viem.
+- **Self-Hosted, Zero-Dependency Node UX** — Every `dacity-node` ships with atomic SQLite WAL persistence, Prometheus `/metrics`, health probes, and a zero-CDN embedded Block Explorer & Workbench UI right on port `9650`.
+- **Auditable & Production-Hardened** — Byzantine peer transaction signature re-verification with atomic state rollback, RPC anti-DoS guardrails, `--disable-faucet` / `--genesis-file` operator flags, non-root Docker builds, and automated RustSec / npm / Gitleaks CI enforcement.
 
 ---
 
 ## Architecture
 
-Dacity Chain is organized as a modular 9-crate Rust workspace paired with hardened Solidity (`^0.8.24`) protocol contracts.
+Dacity Chain is structured as a modular Rust workspace paired with hardened Solidity (`^0.8.24`) base protocol contracts.
 
 ```mermaid
 flowchart TB
-    Client["Wallets / DApps / SDKs (MetaMask, viem, ethers)"]
+    Client["Residents, Wallets & DApps (MetaMask, Foundry, viem, ethers)"]
     RPC["dacity-rpc (JSON-RPC 2.0, /ws, /metrics, Embedded Workbench)"]
     EVM["dacity-evm (revm Execution Engine + Priority Mempool)"]
-    Consensus["dacity-consensus (Snowman Fast-Finality + Quorum Attestations)"]
-    P2P["dacity-p2p (Block Gossip + Peer Snowman Polling)"]
+    Consensus["dacity-consensus (Snowman Fast-Finality + Quorum Certificates)"]
+    P2P["dacity-p2p (Validator Block Gossip + Snowman Polling)"]
     Storage["dacity-storage (Atomic SQLite WAL Ledger)"]
     Primitives["dacity-primitives (RLP, secp256k1 ecrecover, Block Hashing, Genesis)"]
 
@@ -70,37 +79,38 @@ flowchart TB
 
 ### Workspace Crates
 
-| Crate | Description |
+| Crate | Role |
 | --- | --- |
-| [`dacity-primitives`](crates/dacity-primitives) | Block & header hashing, RLP transaction decoding (Legacy, EIP-155, EIP-2930, EIP-1559), `k256` secp256k1 signing & `ecrecover`, genesis specification |
-| [`dacity-consensus`](crates/dacity-consensus) | Snowman fast-finality state machine (`k`, `alpha`, `beta`), stake-weighted validator sets, and cryptographic quorum certificates |
-| [`dacity-storage`](crates/dacity-storage) | Atomic SQLite WAL persistence (`ChainStore` & `RelayerStore`) with genesis `chain_id` verification and deterministic crash recovery |
-| [`dacity-evm`](crates/dacity-evm) | `revm` state transition engine, gas-price/nonce priority mempool, peer block cryptographic re-verification with atomic state rollback, event log indexing |
-| [`dacity-p2p`](crates/dacity-p2p) | Multi-validator block gossip, catch-up sync, and live cross-node Snowman `/p2p/poll` rounds |
-| [`dacity-rpc`](crates/dacity-rpc) | Standard Ethereum JSON-RPC 2.0, WebSocket (`GET /ws` `eth_subscribe`), Prometheus (`GET /metrics`), REST explorer APIs, and zero-CDN embedded Workbench UI |
-| [`dacity-node`](crates/dacity-node) | Production L1 validator & RPC node CLI (`--data-dir`, `--genesis-file`, `--disable-faucet`, `--block-interval-ms`, graceful `SIGINT`/`SIGTERM` shutdown) |
-| [`dacity-bench`](crates/dacity-bench) | Real end-to-end secp256k1 + `revm` + Snowman TPS & finality latency benchmark harness |
-| [`dacity-relayer`](crates/dacity-relayer) | Optional quorum-attested external settlement relayer with persistent SQLite checkpoints and bounded log scanning |
+| [`dacity-primitives`](crates/dacity-primitives) | Block & header hashing, RLP transaction decoding (Legacy, EIP-155, EIP-2930, EIP-1559), `k256` secp256k1 signing & recovery, genesis config |
+| [`dacity-consensus`](crates/dacity-consensus) | Snowman fast-finality state machine (`k`, `alpha`, `beta`), stake-weighted validator sets, and 2/3 quorum attestations |
+| [`dacity-storage`](crates/dacity-storage) | Atomic SQLite WAL persistence (`ChainStore`) with genesis `chain_id` verification and crash-safe deterministic replay |
+| [`dacity-evm`](crates/dacity-evm) | `revm` execution engine, gas-price/nonce priority mempool, cryptographic peer-block verification with atomic rollback, event log index |
+| [`dacity-p2p`](crates/dacity-p2p) | Multi-validator block gossip, catch-up sync, and live Snowman `/p2p/poll` consensus rounds |
+| [`dacity-rpc`](crates/dacity-rpc) | Ethereum JSON-RPC 2.0, WebSocket (`GET /ws`), Prometheus (`GET /metrics`), REST explorer APIs, and embedded Workbench UI |
+| [`dacity-node`](crates/dacity-node) | L1 validator & RPC node CLI (`--data-dir`, `--genesis-file`, `--disable-faucet`, `--block-interval-ms`, graceful `SIGINT`/`SIGTERM` shutdown) |
+| [`dacity-bench`](crates/dacity-bench) | Real end-to-end secp256k1 + `revm` + Snowman throughput & finality latency benchmark harness |
+| [`dacity-relayer`](crates/dacity-relayer) | Optional quorum-attested external settlement relayer module with persistent SQLite checkpoints |
 
-### Protocol Smart Contracts
+### Core Protocol Contracts
 
-| Contract | Purpose |
+| Contract | Role |
 | --- | --- |
 | [`ValidatorStaking.sol`](contracts/src/ValidatorStaking.sol) | On-chain validator registration, `DCTY` stake bonding, and exit mechanics with reentrancy protection |
-| [`DacityAMM.sol`](contracts/src/DacityAMM.sol) | Native `DCTY` constant-product liquidity pool with `MINIMUM_LIQUIDITY` lock and atomic settlement hooks |
-| [`EthereumBridgeVault.sol`](contracts/src/EthereumBridgeVault.sol) / [`DacityBridge.sol`](contracts/src/DacityBridge.sol) / [`WrappedETH.sol`](contracts/src/WrappedETH.sol) | Optional 2-of-3 quorum external ETH settlement rail with EIP-2 low-`s` verification, replay protection, and strict 1:1 solvency |
+| [`DacityAMM.sol`](contracts/src/DacityAMM.sol) | Native constant-product liquidity pool with `MINIMUM_LIQUIDITY` inflation protection and atomic swap routing |
+
+*(Optional external ETH settlement vault/bridge contracts also live in [`contracts/src/`](contracts/src) for networks that wish to enable external capital rails.)*
 
 ---
 
-## Quickstart
+## Getting Started
 
 ### Prerequisites
 
 - **Rust** (stable toolchain with `rustfmt` and `clippy`)
-- **Node.js 22+** and `npm` *(optional — required for compiling Solidity contracts and running the E2E suite)*
-- **Docker** *(optional — for multi-validator containerized testnets)*
+- **Node.js 22+** and `npm` *(optional — for compiling Solidity contracts and running the full E2E suite)*
+- **Docker** *(optional — for running a multi-validator local cluster)*
 
-### 1. Run a Local Dacity Chain Node
+### 1. Build & Run a Local Dacity Chain Node
 
 ```bash
 git clone https://github.com/DacityLabs/dacity-chain.git
@@ -114,17 +124,27 @@ cargo run --release --bin dacity-node -- \
   --p2p-addr 127.0.0.1:9651
 ```
 
-Once running, the node exposes:
+#### Local Node Endpoints
 
-| Endpoint | Interface |
+| Endpoint | Purpose |
 | --- | --- |
-| `http://127.0.0.1:9650` | Embedded Block Explorer & DApp Workbench UI (zero external CDNs) |
-| `POST http://127.0.0.1:9650` | Ethereum JSON-RPC 2.0 (MetaMask, Foundry, ethers, viem) |
+| `http://127.0.0.1:9650` | Embedded Block Explorer & Node Workbench UI |
+| `POST http://127.0.0.1:9650` | Ethereum JSON-RPC 2.0 |
 | `ws://127.0.0.1:9650/ws` | WebSocket subscriptions (`eth_subscribe`: `newHeads`, `logs`) |
-| `GET http://127.0.0.1:9650/metrics` | Prometheus metrics scrape endpoint |
-| `GET http://127.0.0.1:9650/health` | JSON health probe (`chainId`, `blockNumber`, `storage`) |
+| `GET http://127.0.0.1:9650/metrics` | Prometheus metrics endpoint |
+| `GET http://127.0.0.1:9650/health` | JSON node health check |
 
-> **Production / Public RPC Operators:** Always pass `--disable-faucet` (or `DACITY_DISABLE_FAUCET=true`) and pin a shared `--genesis-file` across all validators. See [SECURITY.md](SECURITY.md) for the full operator checklist.
+#### Connect Any Ethereum Wallet or Tooling
+
+| Parameter | Local Devnet Value |
+| --- | --- |
+| Network Name | `Dacity Chain` |
+| Chain ID | `999001` (`0xf3e59`) |
+| Currency Symbol | `DCTY` |
+| HTTP RPC URL | `http://127.0.0.1:9650` |
+| WebSocket URL | `ws://127.0.0.1:9650/ws` |
+
+> **Public / Production Operators:** Always pass `--disable-faucet` (or `DACITY_DISABLE_FAUCET=true`) and pin an explicit `--genesis-file` shared across validators. See [SECURITY.md](SECURITY.md) for the operator checklist.
 
 ### 2. Run a 3-Validator Local Cluster (Docker Compose)
 
@@ -132,30 +152,29 @@ Once running, the node exposes:
 docker compose -f docker/docker-compose.yml up --build
 ```
 
-Spins up three persistent validators (`validator-0`, `validator-1`, `validator-2`) running as a non-root container user with health checks, P2P block gossip, and Snowman peer polling enabled.
+Launches three persistent validators (`validator-0`, `validator-1`, `validator-2`) inside hardened non-root containers with P2P gossip, Snowman peer polling, and `/health` checks enabled.
 
-### 3. Run the Full Quality Gate & E2E Test Suite
+### 3. Run the Full Quality Gate
 
 ```bash
 make check
 ```
 
-`make check` executes the exact verification suite enforced in CI:
-1. `cargo fmt --all -- --check`
-2. `cargo clippy --workspace --all-targets -- -D warnings`
-3. `cargo test --workspace`
+Runs the complete CI verification suite locally:
+1. `cargo fmt --all -- --check` — formatting check
+2. `cargo clippy --workspace --all-targets -- -D warnings` — zero-warning static analysis across all 9 crates
+3. `cargo test --workspace` — unit tests covering consensus, EVM execution, Byzantine peer-block rollback, RPC hardening, and SQLite WAL persistence
 4. `contracts/`: TypeScript strict typecheck, Solidity `0.8.24` compilation, and `npm audit --audit-level=high`
-5. Full 10-scenario multi-node E2E suite (P2P sync, EVM contracts, AMM, staking, settlement solvency, Explorer APIs, hard kill/restart SQLite WAL recovery, WebSocket `newHeads`, Prometheus `/metrics`)
+5. 10-scenario multi-node E2E verification suite (P2P sync, smart contracts, AMM, staking, Explorer APIs, crash/restart SQLite recovery, WebSocket `newHeads`, and Prometheus `/metrics`)
 
 ---
 
 ## Benchmarks
 
-Reproduce real end-to-end throughput and finality measurements (signed EIP-155 transactions over HTTP JSON-RPC → secp256k1 `ecrecover` → `revm` execution → Snowman finality):
+Reproduce real end-to-end throughput and finality latency (real secp256k1 EIP-155 signing → HTTP JSON-RPC → `ecrecover` → `revm` → Snowman finality):
 
 ```bash
 make bench
-# Equivalent to:
 # cargo run --release --bin dacity-bench -- --txs 1000 --accounts 20 --block-interval-ms 50
 ```
 
@@ -168,60 +187,61 @@ make bench
 
 ---
 
-## Roadmap
+## Roadmap & Open Issues
 
-Dacity Chain is being built transparently in public. Core protocol milestones are tracked in [GitHub Issues](https://github.com/DacityLabs/dacity-chain/issues):
+Dacity Chain is built openly in public. Every active milestone is tracked as an open issue ready for community proposals and PRs:
 
 ### Phase 1 — Foundational L1 Core *(Shipped)*
-- [x] 9-crate Rust L1 workspace with `revm` EVM execution & secp256k1 RLP decoding
-- [x] Snowman fast-finality consensus engine + multi-node P2P gossip & preference polling
-- [x] Priority mempool batching & atomic SQLite WAL crash-safe ledger persistence
-- [x] JSON-RPC 2.0, WebSocket `eth_subscribe`, Prometheus `/metrics`, and embedded Workbench UI
-- [x] Hardened protocol contracts, full CI/Security pipelines (`cargo-audit`, `npm audit`, Gitleaks), and non-root Docker builds
+- [x] 9-crate Rust L1 workspace (`revm`, RLP/secp256k1, Snowman consensus, P2P gossip & peer polling)
+- [x] Priority mempool batching & crash-safe SQLite WAL persistence
+- [x] JSON-RPC 2.0, WebSocket `eth_subscribe`, Prometheus `/metrics`, and zero-CDN embedded Workbench UI
+- [x] Hardened protocol contracts, non-root Docker builds, and full CI / RustSec / npm / Gitleaks pipelines
 
-### Phase 2 — Protocol Depth & Decentralization *(Open for Contributors)*
-- [ ] Real Ethereum Merkle Patricia Trie (`stateRoot`, `transactionsRoot`, `receiptsRoot`) and `eth_getProof`
-- [ ] Dynamic EIP-1559 `baseFeePerGas` adjustment, fee burn, and `eth_feeHistory` RPC
-- [ ] Native `libp2p` P2P networking with Kademlia peer discovery and authenticated gossipsub
-- [ ] Execution tracing (`debug_traceTransaction` / `debug_traceCall`) for developer tooling & indexers
-- [ ] Formal validator slashing, delegation rewards, and epoch-based validator set rotation
+### Phase 2 — Protocol Depth & Decentralization *(Open — Pick a Ticket)*
+- [ ] Ethereum Merkle Patricia Trie (`stateRoot`, `transactionsRoot`, `receiptsRoot`) & `eth_getProof` — [#15](https://github.com/DacityLabs/dacity-chain/issues/15)
+- [ ] Dynamic EIP-1559 `baseFeePerGas`, base-fee burn & `eth_feeHistory` — [#17](https://github.com/DacityLabs/dacity-chain/issues/17)
+- [ ] Validator slashing conditions, epoch rotation & delegation rewards — [#16](https://github.com/DacityLabs/dacity-chain/issues/16)
+- [ ] `libp2p` networking with Kademlia peer discovery & Gossipsub — [#19](https://github.com/DacityLabs/dacity-chain/issues/19)
+- [ ] `eth_maxPriorityFeePerGas`, `eth_syncing` & `debug_traceTransaction` *(Good First Issue)* — [#18](https://github.com/DacityLabs/dacity-chain/issues/18)
+- [ ] Foundry, Hardhat & `viem` starter template *(Good First Issue)* — [#20](https://github.com/DacityLabs/dacity-chain/issues/20)
+- [ ] Grafana dashboard & Prometheus alert rules for `dacity-node` *(Good First Issue)* — [#22](https://github.com/DacityLabs/dacity-chain/issues/22)
 
-### Phase 3 — The Dacity Digital City Layer *(Upcoming)*
-- [ ] On-chain Dacity Resident Identity & Namespace (`DacityID` / `.dacity` registry)
-- [ ] Sovereign Treasury & District Governance contracts built natively on Dacity Chain
+### Phase 3 — The Dacity Digital City Layer *(Open for Design & Builders)*
+- [ ] **DacityID** — On-chain Resident Identity & `.dacity` Namespace Registry — [#21](https://github.com/DacityLabs/dacity-chain/issues/21)
+- [ ] **Dacity City Treasury & District Governance (`DIP-001`)** — [#23](https://github.com/DacityLabs/dacity-chain/issues/23)
+- [ ] **Composable Digital Property & District Registry Standard** — [#24](https://github.com/DacityLabs/dacity-chain/issues/24)
 - [ ] Public incentivized multi-validator testnet & community genesis ceremony
-- [ ] TypeScript / Rust developer SDKs and turnkey Foundry / viem starter templates
 
 ---
 
 ## Contributing
 
-We welcome Rust systems engineers, consensus & cryptography researchers, Solidity protocol authors, and developer-tooling builders.
+We welcome Rust systems engineers, consensus and cryptography researchers, Solidity protocol authors, and developer-tooling builders who want to help build the foundation of Dacity.
 
-1. Browse open [**Good First Issues**](https://github.com/DacityLabs/dacity-chain/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or [**Help Wanted**](https://github.com/DacityLabs/dacity-chain/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) tickets.
-2. Read the [**Contributing Guide**](CONTRIBUTING.md) for local setup, coding standards, and commit guidelines.
-3. Run `make check` locally before opening a pull request.
+1. Start with open [**Good First Issues**](https://github.com/DacityLabs/dacity-chain/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or browse the full [**Issues & Roadmap**](https://github.com/DacityLabs/dacity-chain/issues).
+2. Read [**CONTRIBUTING.md**](CONTRIBUTING.md) for development setup, code standards, and PR conventions.
+3. Verify your branch locally with `make check` before opening a pull request.
 
 ---
 
 ## Documentation
 
-- [**Architecture Deep Dive**](docs/ARCHITECTURE.md) — Consensus, mempool, SQLite WAL storage, RPC, WebSocket & telemetry
-- [**External ETH Settlement Protocol**](docs/CROSS_CHAIN_ETH.md) — Optional lock/mint and burn/unlock settlement design
-- [**Ethereum Sepolia Testnet Guide**](docs/SEPOLIA_TESTNET.md) — Connecting an optional settlement vault on Sepolia (`11155111`)
-- [**Security Policy**](SECURITY.md) — Threat scope, vulnerability reporting, and production node hardening
+- [**Architecture Deep Dive**](docs/ARCHITECTURE.md) — Consensus, priority mempool, SQLite WAL persistence, RPC, WebSocket & telemetry
+- [**Contributing Guide**](CONTRIBUTING.md) — Local workflow, quality gates, and PR checklist
+- [**Security Policy**](SECURITY.md) — Vulnerability disclosure, audit scope, and production operator checklist
+- *Optional modules:* [External ETH Settlement Protocol](docs/CROSS_CHAIN_ETH.md) · [Sepolia Testnet Guide](docs/SEPOLIA_TESTNET.md)
 
 ---
 
 ## Security
 
-Every pull request and push to `main` is verified by automated security checks:
-- **RustSec Advisory Audit** (`cargo audit`) & **npm Vulnerability Audit** (`npm audit --audit-level=high`)
-- **Full-History Secret Scanning** (`gitleaks`)
-- **Byzantine Peer Protection** — cryptographic re-verification of raw RLP signatures on P2P blocks with atomic state rollback on hash divergence
-- **RPC Hardening** — request body limits, batch caps, bounded log queries, WebSocket subscription limits, and `--disable-faucet`
+Every commit and pull request is gated by automated security pipelines:
+- **Dependency Audits:** `cargo audit` (RustSec Advisory DB) and `npm audit --audit-level=high`
+- **Secret Scanning:** Full-history `gitleaks` scanning on every push and weekly schedule
+- **Consensus & EVM Guards:** Cryptographic re-verification of raw RLP signatures on P2P blocks with atomic state rollback on divergence
+- **Contract Safety:** EIP-2 low-`s` ECDSA validation, reentrancy guards, zero-address checks, and `MINIMUM_LIQUIDITY` LP lock
 
-To report a security vulnerability privately, please follow [SECURITY.md](SECURITY.md).
+To report a security issue privately, please follow [SECURITY.md](SECURITY.md).
 
 ---
 
