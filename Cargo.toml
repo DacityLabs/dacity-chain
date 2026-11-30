@@ -36,5 +36,5 @@ tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
 rand = "0.8.5"
 anyhow = "1.0.98"
 thiserror = "2.0.12"
-parking_lot = "0.12.3"
+parking_lot = "0.13.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
