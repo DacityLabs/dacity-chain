@@ -20,7 +20,7 @@ license = "MIT"
 [workspace.dependencies]
 revm = { version = "19.7.0", default-features = false, features = ["std", "secp256k1", "c-kzg", "serde", "optional_no_base_fee", "optional_balance_check"] }
 alloy-rlp = "0.3.12"
-k256 = { version = "0.13.4", features = ["ecdsa", "sha256"] }
+k256 = { version = "0.14.0", features = ["ecdsa", "sha256"] }
 tiny-keccak = { version = "2.0.2", features = ["keccak"] }
 hex = "0.4.3"
 serde = { version = "1.0.219", features = ["derive"] }
@@ -37,4 +37,4 @@ rand = "0.8.5"
 anyhow = "1.0.98"
 thiserror = "2.0.12"
 parking_lot = "0.12.3"
-rusqlite = { version = "0.32.1", features = ["bundled"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }

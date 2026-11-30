@@ -5,21 +5,37 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      cargo-minor-and-patch:
+        update-types: ["minor", "patch"]
+    ignore:
+      # revm 20+ contains major breaking engine rewrites; upgrade intentionally
+      - dependency-name: "revm"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "npm"
     directory: "/contracts"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      contracts-dependencies:
+        patterns: ["*"]
+    ignore:
+      # Pin solc to 0.8.24 to match live Ethereum Sepolia verified bytecode
+      - dependency-name: "solc"
 
   - package-ecosystem: "docker"
     directory: "/docker"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 2
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 3
+    groups:
+      github-actions:
+        patterns: ["*"]

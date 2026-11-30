@@ -1,0 +1,16 @@
+# Cargo-audit configuration for Dacity Chain
+#
+# All direct secret-key ECDSA signing across Dacity Chain uses `k256 0.14.0`
+# (`crypto-bigint >= 0.7.11`, patched against RUSTSEC-2026-0387), and SQLite WAL
+# storage uses `rusqlite 0.43.0` (`libsqlite3-sys 0.40.0`, patched against
+# RUSTSEC-2026-0459 / CVE-2026-119375).
+
+[advisories]
+ignore = [
+    # Upstream transitive-only: `revm-precompile` / `alloy-primitives` (even through
+    # latest `revm 43.x`) still unconditionally depend on `k256 0.13.4` ->
+    # `crypto-bigint 0.5.5`. Dacity Chain enables `revm`'s C `secp256k1` feature
+    # for EVM `ecrecover` and never passes secret keys into `revm`'s `k256 0.13`
+    # path (all private-key signing uses `k256 0.14.0` / `crypto-bigint 0.7.11`).
+    "RUSTSEC-2026-0387",
+]

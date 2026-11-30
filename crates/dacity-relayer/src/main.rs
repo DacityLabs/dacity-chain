@@ -126,7 +126,7 @@ fn parse_hex_u128(val: &Value) -> Result<u128> {
 
 fn signing_key_address(sk: &SigningKey) -> Address {
     let vk = sk.verifying_key();
-    let encoded = vk.to_encoded_point(false);
+    let encoded = vk.to_sec1_point(false);
     let hash = keccak256(&encoded.as_bytes()[1..]);
     Address::from_slice(&hash.as_slice()[12..])
 }

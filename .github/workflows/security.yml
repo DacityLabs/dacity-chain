@@ -18,10 +18,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Audit Cargo.lock against RustSec Advisory DB
-        uses: rustsec/audit-check@v2
+      - name: Install prebuilt cargo-audit
+        uses: taiki-e/install-action@v2
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          tool: cargo-audit
+
+      - name: Audit Cargo.lock against RustSec Advisory DB
+        run: cargo audit
 
   npm-audit:
     name: Contracts npm Vulnerability Audit

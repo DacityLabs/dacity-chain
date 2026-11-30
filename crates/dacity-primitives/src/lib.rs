@@ -30,7 +30,7 @@ pub fn keccak256(data: &[u8]) -> B256 {
 
 /// Computes the 20-byte Ethereum-style address from a secp256k1 verifying key.
 pub fn address_from_verifying_key(vk: &VerifyingKey) -> Address {
-    let uncompressed = vk.to_encoded_point(false);
+    let uncompressed = vk.to_sec1_point(false);
     let bytes = uncompressed.as_bytes();
     let hash = keccak256(&bytes[1..]);
     Address::from_slice(&hash.as_slice()[12..32])
@@ -46,9 +46,7 @@ pub fn sign_digest(
     sk: &SigningKey,
     digest: &B256,
 ) -> Result<([u8; 32], [u8; 32], u8), PrimitiveError> {
-    let (sig, rec_id) = sk
-        .sign_prehash_recoverable(digest.as_slice())
-        .map_err(|e| PrimitiveError::InvalidTx(e.to_string()))?;
+    let (sig, rec_id) = sk.sign_prehash_recoverable(digest.as_slice());
     let bytes = sig.to_bytes();
     let mut r = [0u8; 32];
     let mut s = [0u8; 32];
