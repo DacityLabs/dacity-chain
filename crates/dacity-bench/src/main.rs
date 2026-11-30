@@ -50,7 +50,12 @@ fn sk_address(sk: &SigningKey) -> Address {
     Address::from_slice(&hash.as_slice()[12..])
 }
 
-async fn rpc_call(client: &reqwest::Client, url: &str, method: &str, params: Value) -> Result<Value> {
+async fn rpc_call(
+    client: &reqwest::Client,
+    url: &str,
+    method: &str,
+    params: Value,
+) -> Result<Value> {
     let resp = client
         .post(url)
         .json(&json!({
@@ -109,6 +114,7 @@ async fn main() -> Result<()> {
             block_tx: None,
             bridge_meta: BridgeExplorerMetadata::default(),
             mempool_mode: true,
+            faucet_enabled: true,
             rpc_requests: Arc::new(AtomicU64::new(0)),
             ws_subscribers: Arc::new(AtomicU64::new(0)),
         };
@@ -217,12 +223,20 @@ async fn main() -> Result<()> {
     while !remaining.is_empty() {
         let mut next_remaining = Vec::new();
         for (tx_hash, sent_at) in remaining {
-            let receipt =
-                rpc_call(&client, &rpc_url, "eth_getTransactionReceipt", json!([tx_hash])).await?;
+            let receipt = rpc_call(
+                &client,
+                &rpc_url,
+                "eth_getTransactionReceipt",
+                json!([tx_hash]),
+            )
+            .await?;
             if receipt.is_null() {
                 next_remaining.push((tx_hash, sent_at));
             } else {
-                let status = receipt.get("status").and_then(|v| v.as_str()).unwrap_or("0x0");
+                let status = receipt
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("0x0");
                 if status != "0x1" {
                     return Err(anyhow!("Benchmark tx {tx_hash} reverted (status={status})"));
                 }
@@ -256,11 +270,24 @@ async fn main() -> Result<()> {
     let avg_txs_per_block = args.txs as f64 / blocks_produced as f64;
 
     println!("\n=== Benchmark Results (100% Confirmed & Snowman Finalized) ===");
-    println!("  Confirmed Txs:      {}/{}", confirm_latencies_ms.len(), args.txs);
-    println!("  Submit Time:        {:.2} ms", submit_elapsed.as_secs_f64() * 1000.0);
-    println!("  Total E2E Time:     {:.2} ms", total_elapsed.as_secs_f64() * 1000.0);
+    println!(
+        "  Confirmed Txs:      {}/{}",
+        confirm_latencies_ms.len(),
+        args.txs
+    );
+    println!(
+        "  Submit Time:        {:.2} ms",
+        submit_elapsed.as_secs_f64() * 1000.0
+    );
+    println!(
+        "  Total E2E Time:     {:.2} ms",
+        total_elapsed.as_secs_f64() * 1000.0
+    );
     println!("  Sustained TPS:      {:.1} tx/s", tps);
-    println!("  Blocks Produced:    {} (avg {:.1} txs/block)", blocks_produced, avg_txs_per_block);
+    println!(
+        "  Blocks Produced:    {} (avg {:.1} txs/block)",
+        blocks_produced, avg_txs_per_block
+    );
     println!(
         "  Finality Latency:   p50={:.2}ms | p95={:.2}ms | p99={:.2}ms",
         pct(0.50),

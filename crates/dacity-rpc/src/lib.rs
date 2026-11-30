@@ -23,6 +23,14 @@ use tower_http::cors::CorsLayer;
 use tracing::{debug, info};
 
 const EXPLORER_HTML: &str = include_str!("explorer.html");
+const MAX_RPC_BATCH_SIZE: usize = 100;
+const MAX_LOG_BLOCK_SPAN: u64 = 10_000;
+const MAX_WS_SUBSCRIPTIONS: usize = 32;
+const MAX_FAUCET_MINT_DCTY: u64 = 100_000;
+
+fn to_json_val<T: Serialize>(v: T) -> Value {
+    serde_json::to_value(v).unwrap_or(Value::Null)
+}
 
 #[derive(Debug, Deserialize)]
 struct JsonRpcRequest {
@@ -95,6 +103,7 @@ pub struct RpcState {
     pub block_tx: Option<Arc<mpsc::UnboundedSender<Block>>>,
     pub bridge_meta: BridgeExplorerMetadata,
     pub mempool_mode: bool,
+    pub faucet_enabled: bool,
     pub rpc_requests: Arc<AtomicU64>,
     pub ws_subscribers: Arc<AtomicU64>,
 }
@@ -124,7 +133,10 @@ fn hex_addr(a: Address) -> String {
 }
 
 fn parse_hex_bytes(s: &str) -> Result<Vec<u8>, String> {
-    let trimmed = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s);
+    let trimmed = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .unwrap_or(s);
     if trimmed.is_empty() {
         return Ok(Vec::new());
     }
@@ -138,7 +150,8 @@ fn parse_hex_bytes(s: &str) -> Result<Vec<u8>, String> {
 
 fn parse_address(v: &Value) -> Result<Address, String> {
     let s = v.as_str().ok_or("expected hex address string")?;
-    s.parse::<Address>().map_err(|e| format!("invalid address: {e}"))
+    s.parse::<Address>()
+        .map_err(|e| format!("invalid address: {e}"))
 }
 
 fn parse_b256(v: &Value) -> Result<B256, String> {
@@ -151,7 +164,10 @@ fn parse_u64_qty(v: &Value) -> Result<u64, String> {
         return Ok(n);
     }
     let s = v.as_str().ok_or("expected hex quantity")?;
-    let trimmed = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s);
+    let trimmed = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .unwrap_or(s);
     if trimmed.is_empty() {
         return Ok(0);
     }
@@ -163,7 +179,10 @@ fn parse_u128_qty(v: &Value) -> Result<u128, String> {
         return Ok(u128::from(n));
     }
     let s = v.as_str().ok_or("expected hex quantity")?;
-    let trimmed = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s);
+    let trimmed = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .unwrap_or(s);
     if trimmed.is_empty() {
         return Ok(0);
     }
@@ -305,7 +324,10 @@ fn format_block(b: &Block, full_txs: bool) -> Value {
             .map(|(i, tx)| format_tx(tx, b.header.number, b.hash, i as u64))
             .collect()
     } else {
-        b.transactions.iter().map(|tx| json!(hex_b256(tx.hash))).collect()
+        b.transactions
+            .iter()
+            .map(|tx| json!(hex_b256(tx.hash)))
+            .collect()
     };
 
     json!({
@@ -358,12 +380,20 @@ fn dispatch(state: &RpcState, req: JsonRpcRequest) -> JsonRpcResponse {
                 }),
             )
         }
-        "eth_getBalance" => match params.first().ok_or("missing address".to_string()).and_then(parse_address) {
+        "eth_getBalance" => match params
+            .first()
+            .ok_or("missing address".to_string())
+            .and_then(parse_address)
+        {
             Ok(addr) => JsonRpcResponse::ok(id, json!(hex_u256(engine.get_balance(addr)))),
             Err(e) => JsonRpcResponse::err(id, -32602, e),
         },
         "eth_getTransactionCount" => {
-            match params.first().ok_or("missing address".to_string()).and_then(parse_address) {
+            match params
+                .first()
+                .ok_or("missing address".to_string())
+                .and_then(parse_address)
+            {
                 Ok(addr) => {
                     let is_pending = params
                         .get(1)
@@ -380,13 +410,23 @@ fn dispatch(state: &RpcState, req: JsonRpcRequest) -> JsonRpcResponse {
                 Err(e) => JsonRpcResponse::err(id, -32602, e),
             }
         }
-        "eth_getCode" => match params.first().ok_or("missing address".to_string()).and_then(parse_address) {
+        "eth_getCode" => match params
+            .first()
+            .ok_or("missing address".to_string())
+            .and_then(parse_address)
+        {
             Ok(addr) => JsonRpcResponse::ok(id, json!(hex_bytes(&engine.get_code(addr)))),
             Err(e) => JsonRpcResponse::err(id, -32602, e),
         },
         "eth_getStorageAt" => {
-            let addr = params.first().ok_or("missing address".to_string()).and_then(parse_address);
-            let slot = params.get(1).ok_or("missing slot".to_string()).and_then(parse_u256_qty);
+            let addr = params
+                .first()
+                .ok_or("missing address".to_string())
+                .and_then(parse_address);
+            let slot = params
+                .get(1)
+                .ok_or("missing slot".to_string())
+                .and_then(parse_u256_qty);
             match (addr, slot) {
                 (Ok(a), Ok(s)) => {
                     let val = engine.get_storage_at(a, s);
@@ -395,7 +435,11 @@ fn dispatch(state: &RpcState, req: JsonRpcRequest) -> JsonRpcResponse {
                 (Err(e), _) | (_, Err(e)) => JsonRpcResponse::err(id, -32602, e),
             }
         }
-        "eth_call" => match params.first().ok_or("missing call object".to_string()).and_then(parse_call_request) {
+        "eth_call" => match params
+            .first()
+            .ok_or("missing call object".to_string())
+            .and_then(parse_call_request)
+        {
             Ok(call_req) => match engine.call_readonly(&call_req) {
                 Ok(out) => JsonRpcResponse::ok(id, json!(hex_bytes(&out))),
                 Err(e) => JsonRpcResponse::err(id, -32000, e.to_string()),
@@ -403,7 +447,11 @@ fn dispatch(state: &RpcState, req: JsonRpcRequest) -> JsonRpcResponse {
             Err(e) => JsonRpcResponse::err(id, -32602, e),
         },
         "eth_estimateGas" => {
-            match params.first().ok_or("missing call object".to_string()).and_then(parse_call_request) {
+            match params
+                .first()
+                .ok_or("missing call object".to_string())
+                .and_then(parse_call_request)
+            {
                 Ok(call_req) => match engine.estimate_gas(&call_req) {
                     Ok(g) => JsonRpcResponse::ok(id, json!(hex_u64(g))),
                     Err(e) => JsonRpcResponse::err(id, -32000, e.to_string()),
@@ -443,7 +491,11 @@ fn dispatch(state: &RpcState, req: JsonRpcRequest) -> JsonRpcResponse {
             }
         }
         "eth_getTransactionByHash" => {
-            match params.first().ok_or("missing hash".to_string()).and_then(parse_b256) {
+            match params
+                .first()
+                .ok_or("missing hash".to_string())
+                .and_then(parse_b256)
+            {
                 Ok(hash) => match engine.get_tx(&hash) {
                     Some((tx, num, bhash, idx)) => {
                         JsonRpcResponse::ok(id, format_tx(&tx, num, bhash, idx))
@@ -454,7 +506,11 @@ fn dispatch(state: &RpcState, req: JsonRpcRequest) -> JsonRpcResponse {
             }
         }
         "eth_getTransactionReceipt" => {
-            match params.first().ok_or("missing hash".to_string()).and_then(parse_b256) {
+            match params
+                .first()
+                .ok_or("missing hash".to_string())
+                .and_then(parse_b256)
+            {
                 Ok(hash) => match engine.get_receipt(&hash) {
                     Some(r) => JsonRpcResponse::ok(id, format_receipt(&r)),
                     None => JsonRpcResponse::ok(id, Value::Null),
@@ -475,7 +531,11 @@ fn dispatch(state: &RpcState, req: JsonRpcRequest) -> JsonRpcResponse {
         }
         "eth_getBlockByHash" => {
             let full = params.get(1).and_then(|v| v.as_bool()).unwrap_or(false);
-            match params.first().ok_or("missing hash".to_string()).and_then(parse_b256) {
+            match params
+                .first()
+                .ok_or("missing hash".to_string())
+                .and_then(parse_b256)
+            {
                 Ok(h) => match engine.get_block_by_hash(&h) {
                     Some(b) => JsonRpcResponse::ok(id, format_block(&b, full)),
                     None => JsonRpcResponse::ok(id, Value::Null),
@@ -512,13 +572,25 @@ fn dispatch(state: &RpcState, req: JsonRpcRequest) -> JsonRpcResponse {
                     if t.is_null() {
                         topics.push(None);
                     } else if let Some(sub) = t.as_array() {
-                        let parsed: Vec<B256> = sub.iter().filter_map(|x| parse_b256(x).ok()).collect();
+                        let parsed: Vec<B256> =
+                            sub.iter().filter_map(|x| parse_b256(x).ok()).collect();
                         topics.push(Some(parsed));
                     } else if let Ok(single) = parse_b256(t) {
                         topics.push(Some(vec![single]));
                     } else {
                         topics.push(None);
                     }
+                }
+            }
+            if let (Some(f), Some(t)) = (from_block, to_block) {
+                if t.saturating_sub(f) > MAX_LOG_BLOCK_SPAN {
+                    return JsonRpcResponse::err(
+                        id,
+                        -32602,
+                        format!(
+                            "Log block range exceeds maximum span of {MAX_LOG_BLOCK_SPAN} blocks"
+                        ),
+                    );
                 }
             }
             let logs = engine.get_logs(&LogFilter {
@@ -529,25 +601,40 @@ fn dispatch(state: &RpcState, req: JsonRpcRequest) -> JsonRpcResponse {
             });
             JsonRpcResponse::ok(id, json!(logs.iter().map(format_log).collect::<Vec<_>>()))
         }
-        "dacity_consensusStatus" => {
-            JsonRpcResponse::ok(id, serde_json::to_value(engine.consensus_status()).unwrap_or(Value::Null))
-        }
-        "dacity_validators" => {
-            JsonRpcResponse::ok(id, serde_json::to_value(engine.validators()).unwrap_or(Value::Null))
-        }
-        "dacity_mempoolStatus" => {
-            JsonRpcResponse::ok(id, serde_json::to_value(engine.mempool_status()).unwrap_or(Value::Null))
-        }
+        "dacity_consensusStatus" => JsonRpcResponse::ok(id, to_json_val(engine.consensus_status())),
+        "dacity_validators" => JsonRpcResponse::ok(id, to_json_val(engine.validators())),
+        "dacity_mempoolStatus" => JsonRpcResponse::ok(id, to_json_val(engine.mempool_status())),
         "dacity_faucet" => {
-            let addr = params.first().ok_or("missing address".to_string()).and_then(parse_address);
-            let amt = params
-                .get(1)
-                .map(parse_u256_qty)
-                .unwrap_or_else(|| Ok(U256::from(100u64) * U256::from(1_000_000_000_000_000_000u128)));
+            if !state.faucet_enabled {
+                return JsonRpcResponse::err(
+                    id,
+                    -32601,
+                    "dacity_faucet is disabled on this node (--disable-faucet)",
+                );
+            }
+            let addr = params
+                .first()
+                .ok_or("missing address".to_string())
+                .and_then(parse_address);
+            let amt = params.get(1).map(parse_u256_qty).unwrap_or_else(|| {
+                Ok(U256::from(100u64) * U256::from(1_000_000_000_000_000_000u128))
+            });
+            let max_wei =
+                U256::from(MAX_FAUCET_MINT_DCTY) * U256::from(1_000_000_000_000_000_000u128);
             match (addr, amt) {
+                (Ok(_), Ok(amount)) if amount > max_wei => JsonRpcResponse::err(
+                    id,
+                    -32602,
+                    format!(
+                        "Faucet request exceeds single-call cap of {MAX_FAUCET_MINT_DCTY} DCTY"
+                    ),
+                ),
                 (Ok(a), Ok(amount)) => {
                     let new_bal = engine.faucet_credit(a, amount);
-                    JsonRpcResponse::ok(id, json!({ "address": hex_addr(a), "balance": hex_u256(new_bal) }))
+                    JsonRpcResponse::ok(
+                        id,
+                        json!({ "address": hex_addr(a), "balance": hex_u256(new_bal) }),
+                    )
                 }
                 (Err(e), _) | (_, Err(e)) => JsonRpcResponse::err(id, -32602, e),
             }
@@ -559,32 +646,36 @@ fn dispatch(state: &RpcState, req: JsonRpcRequest) -> JsonRpcResponse {
 async fn handle_rpc(State(state): State<RpcState>, Json(payload): Json<Value>) -> Json<Value> {
     state.rpc_requests.fetch_add(1, Ordering::Relaxed);
     if let Some(batch) = payload.as_array() {
+        if batch.len() > MAX_RPC_BATCH_SIZE {
+            return Json(to_json_val(JsonRpcResponse::err(
+                Value::Null,
+                -32600,
+                format!(
+                    "Batch size {} exceeds maximum of {MAX_RPC_BATCH_SIZE}",
+                    batch.len()
+                ),
+            )));
+        }
         let mut responses = Vec::with_capacity(batch.len());
         for item in batch {
             match serde_json::from_value::<JsonRpcRequest>(item.clone()) {
-                Ok(req) => responses.push(serde_json::to_value(dispatch(&state, req)).unwrap()),
-                Err(e) => responses.push(
-                    serde_json::to_value(JsonRpcResponse::err(
-                        Value::Null,
-                        -32700,
-                        format!("Invalid request: {e}"),
-                    ))
-                    .unwrap(),
-                ),
+                Ok(req) => responses.push(to_json_val(dispatch(&state, req))),
+                Err(e) => responses.push(to_json_val(JsonRpcResponse::err(
+                    Value::Null,
+                    -32700,
+                    format!("Invalid request: {e}"),
+                ))),
             }
         }
         Json(Value::Array(responses))
     } else {
         match serde_json::from_value::<JsonRpcRequest>(payload) {
-            Ok(req) => Json(serde_json::to_value(dispatch(&state, req)).unwrap()),
-            Err(e) => Json(
-                serde_json::to_value(JsonRpcResponse::err(
-                    Value::Null,
-                    -32700,
-                    format!("Parse error: {e}"),
-                ))
-                .unwrap(),
-            ),
+            Ok(req) => Json(to_json_val(dispatch(&state, req))),
+            Err(e) => Json(to_json_val(JsonRpcResponse::err(
+                Value::Null,
+                -32700,
+                format!("Parse error: {e}"),
+            ))),
         }
     }
 }
@@ -600,15 +691,33 @@ fn known_event_name(topic0: Option<&B256>) -> Option<&'static str> {
     let known: &[(&str, &str)] = &[
         ("Locked(bytes32,address,address,uint256,uint256)", "Locked"),
         ("Unlocked(bytes32,address,uint256,uint256)", "Unlocked"),
-        ("MintedFromEthereum(bytes32,address,uint256,uint256)", "MintedFromEthereum"),
-        ("WithdrawalInitiated(bytes32,address,address,uint256,uint256)", "WithdrawalInitiated"),
+        (
+            "MintedFromEthereum(bytes32,address,uint256,uint256)",
+            "MintedFromEthereum",
+        ),
+        (
+            "WithdrawalInitiated(bytes32,address,address,uint256,uint256)",
+            "WithdrawalInitiated",
+        ),
         ("Transfer(address,address,uint256)", "Transfer"),
         ("Approval(address,address,uint256)", "Approval"),
-        ("LiquidityAdded(address,uint256,uint256,uint256)", "LiquidityAdded"),
-        ("LiquidityRemoved(address,uint256,uint256,uint256)", "LiquidityRemoved"),
+        (
+            "LiquidityAdded(address,uint256,uint256,uint256)",
+            "LiquidityAdded",
+        ),
+        (
+            "LiquidityRemoved(address,uint256,uint256,uint256)",
+            "LiquidityRemoved",
+        ),
         ("Swapped(address,bool,uint256,uint256)", "Swapped"),
-        ("SwappedAndBridgedToETH(address,address,uint256,uint256,bytes32)", "SwappedAndBridgedToETH"),
-        ("ValidatorRegistered(address,string,uint256)", "ValidatorRegistered"),
+        (
+            "SwappedAndBridgedToETH(address,address,uint256,uint256,bytes32)",
+            "SwappedAndBridgedToETH",
+        ),
+        (
+            "ValidatorRegistered(address,string,uint256)",
+            "ValidatorRegistered",
+        ),
         ("StakeIncreased(address,uint256,uint256)", "StakeIncreased"),
         ("ValidatorExited(address,uint256)", "ValidatorExited"),
     ];
@@ -937,56 +1046,64 @@ async fn run_ws_session(socket: WebSocket, state: RpcState) {
                                 let params = req.params.as_array().cloned().unwrap_or_default();
                                 match req.method.as_str() {
                                     "eth_subscribe" => {
-                                        let kind = params.first().and_then(|v| v.as_str()).unwrap_or("");
-                                        let sub_id = format!("0x{next_sub_id:x}");
-                                        next_sub_id += 1;
-                                        match kind {
-                                            "newHeads" => {
-                                                subs.insert(sub_id.clone(), WsSubscription::NewHeads);
-                                                serde_json::to_value(JsonRpcResponse::ok(id, json!(sub_id))).unwrap()
-                                            }
-                                            "logs" => {
-                                                let mut addresses = Vec::new();
-                                                let mut topic0 = None;
-                                                if let Some(f) = params.get(1).and_then(|v| v.as_object()) {
-                                                    if let Some(a) = f.get("address") {
-                                                        if let Ok(addr) = parse_address(a) {
-                                                            addresses.push(addr);
-                                                        } else if let Some(arr) = a.as_array() {
-                                                            for item in arr {
-                                                                if let Ok(addr) = parse_address(item) {
-                                                                    addresses.push(addr);
+                                        if subs.len() >= MAX_WS_SUBSCRIPTIONS {
+                                            to_json_val(JsonRpcResponse::err(
+                                                id,
+                                                -32000,
+                                                format!("Maximum {MAX_WS_SUBSCRIPTIONS} subscriptions per connection reached"),
+                                            ))
+                                        } else {
+                                            let kind = params.first().and_then(|v| v.as_str()).unwrap_or("");
+                                            let sub_id = format!("0x{next_sub_id:x}");
+                                            next_sub_id += 1;
+                                            match kind {
+                                                "newHeads" => {
+                                                    subs.insert(sub_id.clone(), WsSubscription::NewHeads);
+                                                    to_json_val(JsonRpcResponse::ok(id, json!(sub_id)))
+                                                }
+                                                "logs" => {
+                                                    let mut addresses = Vec::new();
+                                                    let mut topic0 = None;
+                                                    if let Some(f) = params.get(1).and_then(|v| v.as_object()) {
+                                                        if let Some(a) = f.get("address") {
+                                                            if let Ok(addr) = parse_address(a) {
+                                                                addresses.push(addr);
+                                                            } else if let Some(arr) = a.as_array() {
+                                                                for item in arr {
+                                                                    if let Ok(addr) = parse_address(item) {
+                                                                        addresses.push(addr);
+                                                                    }
                                                                 }
                                                             }
                                                         }
+                                                        if let Some(t0) = f.get("topics").and_then(|v| v.as_array()).and_then(|a| a.first()) {
+                                                            topic0 = parse_b256(t0).ok();
+                                                        }
                                                     }
-                                                    if let Some(t0) = f.get("topics").and_then(|v| v.as_array()).and_then(|a| a.first()) {
-                                                        topic0 = parse_b256(t0).ok();
-                                                    }
+                                                    subs.insert(sub_id.clone(), WsSubscription::Logs { addresses, topic0 });
+                                                    to_json_val(JsonRpcResponse::ok(id, json!(sub_id)))
                                                 }
-                                                subs.insert(sub_id.clone(), WsSubscription::Logs { addresses, topic0 });
-                                                serde_json::to_value(JsonRpcResponse::ok(id, json!(sub_id))).unwrap()
+                                                other => to_json_val(JsonRpcResponse::err(
+                                                    id,
+                                                    -32602,
+                                                    format!("Unsupported subscription type: {other}"),
+                                                )),
                                             }
-                                            other => serde_json::to_value(JsonRpcResponse::err(
-                                                id,
-                                                -32602,
-                                                format!("Unsupported subscription type: {other}"),
-                                            )).unwrap(),
                                         }
                                     }
                                     "eth_unsubscribe" => {
                                         let sub_id = params.first().and_then(|v| v.as_str()).unwrap_or("");
                                         let removed = subs.remove(sub_id).is_some();
-                                        serde_json::to_value(JsonRpcResponse::ok(id, json!(removed))).unwrap()
+                                        to_json_val(JsonRpcResponse::ok(id, json!(removed)))
                                     }
-                                    _ => serde_json::to_value(dispatch(&state, req)).unwrap(),
+                                    _ => to_json_val(dispatch(&state, req)),
                                 }
                             }
-                            Err(e) => serde_json::to_value(JsonRpcResponse::err(
+                            Err(e) => to_json_val(JsonRpcResponse::err(
                                 Value::Null,
                                 -32700,
                                 format!("Invalid JSON-RPC payload: {e}"),
-                            )).unwrap(),
+                            )),
                         };
                         if ws_tx.send(Message::Text(resp_val.to_string().into())).await.is_err() {
                             break;
@@ -1070,6 +1187,7 @@ pub fn build_rpc_router(state: RpcState) -> Router {
         .route("/api/txs", get(handle_api_txs))
         .route("/api/tx/{hash}", get(handle_api_tx_detail))
         .route("/api/address/{addr}", get(handle_api_address))
+        .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024))
         .layer(CorsLayer::permissive())
         .with_state(state)
 }
@@ -1079,4 +1197,106 @@ pub async fn serve_rpc(addr: SocketAddr, state: RpcState) -> anyhow::Result<()> 
     info!("Dacity JSON-RPC 2.0, WebSocket (/ws), Metrics (/metrics) & Explorer listening on http://{addr}");
     axum::serve(listener, build_rpc_router(state)).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dacity_consensus::SnowmanConfig;
+    use dacity_primitives::GenesisConfig;
+
+    fn test_state(faucet_enabled: bool) -> RpcState {
+        let genesis = GenesisConfig::default_dev(999001, "Dacity Chain", "DCTY");
+        let proposer = genesis.accounts[0].address;
+        let engine = ChainEngine::new(
+            genesis,
+            proposer,
+            SnowmanConfig {
+                k: 3,
+                alpha: 2,
+                beta: 4,
+            },
+            vec![],
+        )
+        .unwrap();
+        RpcState {
+            engine,
+            block_tx: None,
+            bridge_meta: BridgeExplorerMetadata::default(),
+            mempool_mode: false,
+            faucet_enabled,
+            rpc_requests: Arc::new(AtomicU64::new(0)),
+            ws_subscribers: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    #[test]
+    fn faucet_disabled_rejects_requests() {
+        let state = test_state(false);
+        let resp = dispatch(
+            &state,
+            JsonRpcRequest {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(1)),
+                method: "dacity_faucet".into(),
+                params: json!(["0x000000000000000000000000000000000000dEaD"]),
+            },
+        );
+        let err = resp.error.expect("faucet must fail when disabled");
+        assert_eq!(err.code, -32601);
+    }
+
+    #[test]
+    fn faucet_enforces_single_call_cap() {
+        let state = test_state(true);
+        let over_cap =
+            U256::from(MAX_FAUCET_MINT_DCTY + 1) * U256::from(1_000_000_000_000_000_000u128);
+        let resp = dispatch(
+            &state,
+            JsonRpcRequest {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(2)),
+                method: "dacity_faucet".into(),
+                params: json!([
+                    "0x000000000000000000000000000000000000dEaD",
+                    format!("0x{over_cap:x}")
+                ]),
+            },
+        );
+        let err = resp
+            .error
+            .expect("faucet must reject above single-call cap");
+        assert_eq!(err.code, -32602);
+    }
+
+    #[test]
+    fn eth_get_logs_rejects_excessive_block_span() {
+        let state = test_state(true);
+        let resp = dispatch(
+            &state,
+            JsonRpcRequest {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(3)),
+                method: "eth_getLogs".into(),
+                params: json!([{
+                    "fromBlock": "0x0",
+                    "toBlock": format!("0x{:x}", MAX_LOG_BLOCK_SPAN + 5)
+                }]),
+            },
+        );
+        let err = resp
+            .error
+            .expect("eth_getLogs must reject span > MAX_LOG_BLOCK_SPAN");
+        assert_eq!(err.code, -32602);
+    }
+
+    #[tokio::test]
+    async fn rpc_batch_enforces_maximum_size() {
+        let state = test_state(true);
+        let oversized: Vec<Value> = (0..=MAX_RPC_BATCH_SIZE)
+            .map(|i| json!({ "jsonrpc": "2.0", "id": i, "method": "eth_chainId", "params": [] }))
+            .collect();
+        let Json(resp) = handle_rpc(State(state), Json(Value::Array(oversized))).await;
+        assert_eq!(resp["error"]["code"], json!(-32600));
+    }
 }

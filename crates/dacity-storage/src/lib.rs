@@ -40,8 +40,9 @@ impl ChainStore {
         let path: PathBuf = db_path.as_ref().to_path_buf();
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)
-                    .with_context(|| format!("failed to create storage dir {}", parent.display()))?;
+                std::fs::create_dir_all(parent).with_context(|| {
+                    format!("failed to create storage dir {}", parent.display())
+                })?;
             }
         }
         let conn = Connection::open(&path)
@@ -133,11 +134,9 @@ impl ChainStore {
     ) -> Result<()> {
         let conn = self.conn.lock();
         let existing: Option<String> = conn
-            .query_row(
-                "SELECT value FROM meta WHERE key = 'chain_id'",
-                [],
-                |row| row.get(0),
-            )
+            .query_row("SELECT value FROM meta WHERE key = 'chain_id'", [], |row| {
+                row.get(0)
+            })
             .optional()?;
 
         match existing {
@@ -335,8 +334,9 @@ impl RelayerStore {
         let path: PathBuf = db_path.as_ref().to_path_buf();
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)
-                    .with_context(|| format!("failed to create relayer dir {}", parent.display()))?;
+                std::fs::create_dir_all(parent).with_context(|| {
+                    format!("failed to create relayer dir {}", parent.display())
+                })?;
             }
         }
         let conn = Connection::open(&path)
@@ -413,8 +413,7 @@ impl RelayerStore {
 
     pub fn load_processed_ids(&self, direction: &str) -> Result<HashSet<B256>> {
         let conn = self.conn.lock();
-        let mut stmt =
-            conn.prepare("SELECT event_id FROM relayer_events WHERE direction = ?1")?;
+        let mut stmt = conn.prepare("SELECT event_id FROM relayer_events WHERE direction = ?1")?;
         let rows = stmt.query_map(params![direction], |r| r.get::<_, String>(0))?;
         let mut set = HashSet::new();
         for row in rows {
@@ -468,7 +467,9 @@ mod tests {
         let g_blk = Block::new(g_hdr, vec![], true);
         store.init_or_verify_genesis(&genesis, &g_blk).unwrap();
 
-        let recipient: Address = "0x000000000000000000000000000000000000dEaD".parse().unwrap();
+        let recipient: Address = "0x000000000000000000000000000000000000dEaD"
+            .parse()
+            .unwrap();
         store
             .record_faucet_credit(0, recipient, U256::from(1000u64))
             .unwrap();

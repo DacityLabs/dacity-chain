@@ -42,7 +42,10 @@ pub fn address_from_signing_key(sk: &SigningKey) -> Address {
 }
 
 /// Signs a 32-byte digest with secp256k1 and returns `(r, s, recovery_id_0_or_1)`.
-pub fn sign_digest(sk: &SigningKey, digest: &B256) -> Result<([u8; 32], [u8; 32], u8), PrimitiveError> {
+pub fn sign_digest(
+    sk: &SigningKey,
+    digest: &B256,
+) -> Result<([u8; 32], [u8; 32], u8), PrimitiveError> {
     let (sig, rec_id) = sk
         .sign_prehash_recoverable(digest.as_slice())
         .map_err(|e| PrimitiveError::InvalidTx(e.to_string()))?;
@@ -56,7 +59,10 @@ pub fn sign_digest(sk: &SigningKey, digest: &B256) -> Result<([u8; 32], [u8; 32]
 
 /// Signs a raw 32-byte digest using EIP-191 Ethereum Signed Message prefix (`"\x19Ethereum Signed Message:\n32" || digest`),
 /// returning the 65-byte `(r || s || v)` signature with `v ∈ {27, 28}` directly verifiable by Solidity `ecrecover`.
-pub fn sign_eth_message_32(sk: &SigningKey, message_hash: &B256) -> Result<[u8; 65], PrimitiveError> {
+pub fn sign_eth_message_32(
+    sk: &SigningKey,
+    message_hash: &B256,
+) -> Result<[u8; 65], PrimitiveError> {
     let mut prefixed = Vec::with_capacity(28 + 32);
     prefixed.extend_from_slice(b"\x19Ethereum Signed Message:\n32");
     prefixed.extend_from_slice(message_hash.as_slice());
@@ -79,9 +85,10 @@ pub fn recover_address_from_prehash(
     let mut sig_bytes = [0u8; 64];
     sig_bytes[..32].copy_from_slice(r);
     sig_bytes[32..64].copy_from_slice(s);
-    let sig = Signature::from_slice(&sig_bytes).map_err(|e| PrimitiveError::Recovery(e.to_string()))?;
-    let rec_id = RecoveryId::try_from(y_parity & 1)
-        .map_err(|e| PrimitiveError::Recovery(e.to_string()))?;
+    let sig =
+        Signature::from_slice(&sig_bytes).map_err(|e| PrimitiveError::Recovery(e.to_string()))?;
+    let rec_id =
+        RecoveryId::try_from(y_parity & 1).map_err(|e| PrimitiveError::Recovery(e.to_string()))?;
     let vk = VerifyingKey::recover_from_prehash(digest.as_slice(), &sig, rec_id)
         .map_err(|e| PrimitiveError::Recovery(e.to_string()))?;
     Ok(address_from_verifying_key(&vk))
@@ -117,7 +124,9 @@ fn decode_u128(buf: &mut &[u8]) -> Result<u128, PrimitiveError> {
 fn decode_byte_string(buf: &mut &[u8]) -> Result<Vec<u8>, PrimitiveError> {
     let hdr = Header::decode(buf).map_err(|e| PrimitiveError::Rlp(e.to_string()))?;
     if hdr.list {
-        return Err(PrimitiveError::Rlp("expected byte string, found list".into()));
+        return Err(PrimitiveError::Rlp(
+            "expected byte string, found list".into(),
+        ));
     }
     if buf.len() < hdr.payload_length {
         return Err(PrimitiveError::Rlp("unexpected EOF in byte string".into()));
@@ -168,17 +177,17 @@ fn skip_rlp_item(buf: &mut &[u8]) -> Result<Vec<u8>, PrimitiveError> {
 fn encode_opt_addr(to: Option<Address>, out: &mut Vec<u8>) {
     match to {
         Some(addr) => addr.as_slice().encode(out),
-        None => (&[][..]).encode(out),
+        None => [][..].encode(out),
     }
 }
 
 fn encode_u256_rlp(val: U256, out: &mut Vec<u8>) {
     if val.is_zero() {
-        (&[][..]).encode(out);
+        [][..].encode(out);
     } else {
         let be = val.to_be_bytes::<32>();
         let first_nz = be.iter().position(|&b| b != 0).unwrap_or(32);
-        (&be[first_nz..]).encode(out);
+        be[first_nz..].encode(out);
     }
 }
 
@@ -197,7 +206,9 @@ impl SignedTransaction {
             let mut slice = &raw_bytes[1..];
             let hdr = Header::decode(&mut slice).map_err(|e| PrimitiveError::Rlp(e.to_string()))?;
             if !hdr.list {
-                return Err(PrimitiveError::Rlp("EIP-1559 payload must be an RLP list".into()));
+                return Err(PrimitiveError::Rlp(
+                    "EIP-1559 payload must be an RLP list".into(),
+                ));
             }
             let chain_id = decode_u64(&mut slice)?;
             let nonce = decode_u64(&mut slice)?;
@@ -262,7 +273,9 @@ impl SignedTransaction {
             let mut slice = &raw_bytes[1..];
             let hdr = Header::decode(&mut slice).map_err(|e| PrimitiveError::Rlp(e.to_string()))?;
             if !hdr.list {
-                return Err(PrimitiveError::Rlp("EIP-2930 payload must be an RLP list".into()));
+                return Err(PrimitiveError::Rlp(
+                    "EIP-2930 payload must be an RLP list".into(),
+                ));
             }
             let chain_id = decode_u64(&mut slice)?;
             let nonce = decode_u64(&mut slice)?;
@@ -343,7 +356,9 @@ impl SignedTransaction {
                 let yp = ((v - 35) % 2) as u8;
                 (Some(cid), yp)
             } else {
-                return Err(PrimitiveError::InvalidTx(format!("Unsupported legacy v={v}")));
+                return Err(PrimitiveError::InvalidTx(format!(
+                    "Unsupported legacy v={v}"
+                )));
             };
 
             let mut inner = Vec::new();
@@ -400,6 +415,7 @@ impl SignedTransaction {
     }
 
     /// Signs and RLP-encodes an EIP-155 legacy transaction using a secp256k1 `SigningKey`.
+    #[allow(clippy::too_many_arguments)]
     pub fn sign_eip155(
         sk: &SigningKey,
         chain_id: u64,
@@ -548,7 +564,11 @@ pub struct GenesisConfig {
 impl GenesisConfig {
     /// Deterministic development genesis with 5 prefunded test accounts (100,000 native coins each).
     /// Private keys match the standard local test accounts #0..#4 for frictionless wallet/Foundry/ethers testing.
-    pub fn default_dev(chain_id: u64, chain_name: impl Into<String>, native_symbol: impl Into<String>) -> Self {
+    pub fn default_dev(
+        chain_id: u64,
+        chain_name: impl Into<String>,
+        native_symbol: impl Into<String>,
+    ) -> Self {
         let prefunded_addrs = [
             "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", // Account #0 (Deployer / Validator 0)
             "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", // Account #1 (Validator 1 / Relayer)
@@ -583,12 +603,18 @@ mod tests {
     #[test]
     fn roundtrip_eip155_sign_and_recover() {
         // Well-known test key #0
-        let sk_bytes = hex::decode("ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80").unwrap();
+        let sk_bytes =
+            hex::decode("ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80")
+                .unwrap();
         let sk = SigningKey::from_slice(&sk_bytes).unwrap();
-        let expected_sender: Address = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266".parse().unwrap();
+        let expected_sender: Address = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+            .parse()
+            .unwrap();
         assert_eq!(address_from_signing_key(&sk), expected_sender);
 
-        let to: Address = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8".parse().unwrap();
+        let to: Address = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+            .parse()
+            .unwrap();
         let tx = SignedTransaction::sign_eip155(
             &sk,
             999001,

@@ -1,0 +1,46 @@
+name: Bug Report
+description: Report a bug in the Dacity Chain node, RPC, relayer, or smart contracts
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For security vulnerabilities, please follow `SECURITY.md` instead of opening a public issue.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - L1 Node / Consensus / EVM (`dacity-node`, `dacity-evm`, `dacity-consensus`)
+        - JSON-RPC / WebSocket / Explorer (`dacity-rpc`)
+        - P2P Gossip (`dacity-p2p`)
+        - Cross-Chain Relayer (`dacity-relayer`)
+        - Smart Contracts (`contracts/`)
+        - Benchmarks / Docker / CI
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Clear summary of what happened vs. what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Start node with ...
+        2. Send RPC request / transaction ...
+        3. Observe error ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        - OS / Architecture:
+        - Rust / Node version:
+        - Commit hash / Release tag:

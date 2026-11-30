@@ -285,7 +285,12 @@ impl ChainEngine {
     }
 
     pub fn latest_block(&self) -> Block {
-        self.inner.read().blocks.last().expect("genesis exists").clone()
+        self.inner
+            .read()
+            .blocks
+            .last()
+            .expect("genesis exists")
+            .clone()
     }
 
     pub fn get_block_by_number(&self, number: u64) -> Option<Block> {
@@ -312,7 +317,10 @@ impl ChainEngine {
     }
 
     /// Returns recent transactions with receipts and block timestamps (newest first).
-    pub fn recent_transactions(&self, limit: usize) -> Vec<(SignedTransaction, TransactionReceipt, u64)> {
+    pub fn recent_transactions(
+        &self,
+        limit: usize,
+    ) -> Vec<(SignedTransaction, TransactionReceipt, u64)> {
         let guard = self.inner.read();
         let mut out = Vec::with_capacity(limit);
         for blk in guard.blocks.iter().rev() {
@@ -417,7 +425,9 @@ impl ChainEngine {
     }
 
     pub fn record_peer_poll(&self, quorum_met: bool) {
-        self.metrics.peer_polls_total.fetch_add(1, Ordering::Relaxed);
+        self.metrics
+            .peer_polls_total
+            .fetch_add(1, Ordering::Relaxed);
         if quorum_met {
             self.metrics
                 .peer_quorum_commits
@@ -731,14 +741,18 @@ impl ChainEngine {
             return Ok(None);
         }
 
-        let (blk, receipts) = self.execute_and_seal_locked(&mut guard, selected, None, None, true)?;
+        let (blk, receipts) =
+            self.execute_and_seal_locked(&mut guard, selected, None, None, true)?;
         let _ = self.block_broadcast.send(blk.clone());
         Ok(Some((blk, receipts)))
     }
 
     /// Submits a signed raw transaction, executes it in `revm`, seals a new block,
     /// runs Snowman fast-finality consensus, and persists to SQLite WAL when enabled.
-    pub fn submit_signed_tx(&self, tx: SignedTransaction) -> Result<(Block, TransactionReceipt), EvmError> {
+    pub fn submit_signed_tx(
+        &self,
+        tx: SignedTransaction,
+    ) -> Result<(Block, TransactionReceipt), EvmError> {
         let (blk, mut receipts) = self.submit_tx_batch(vec![tx])?;
         Ok((blk, receipts.remove(0)))
     }
@@ -759,6 +773,19 @@ impl ChainEngine {
     /// deterministically through `revm` so state roots & balances match identically across nodes.
     pub fn apply_peer_block(&self, peer_block: Block) -> Result<(), EvmError> {
         let mut guard = self.inner.write();
+        if peer_block.header.chain_id != guard.genesis.chain_id {
+            return Err(EvmError::ChainIdMismatch {
+                got: peer_block.header.chain_id,
+                expected: guard.genesis.chain_id,
+            });
+        }
+        let computed_hash = peer_block.header.compute_hash();
+        if peer_block.hash != computed_hash {
+            return Err(EvmError::Sync(format!(
+                "Corrupt peer block hash at height {}: declared {}, computed {}",
+                peer_block.header.number, peer_block.hash, computed_hash
+            )));
+        }
         let expected_num = guard.blocks.len() as u64;
         if peer_block.header.number < expected_num {
             return Ok(()); // Already have this height
@@ -777,14 +804,51 @@ impl ChainEngine {
                 peer_block.header.number, peer_block.header.parent_hash, parent_hash
             )));
         }
+
+        // Re-verify every transaction signature from its raw RLP payload so Byzantine peers
+        // cannot spoof senders or mutate fields in deserialized JSON blocks.
+        let mut verified_txs = Vec::with_capacity(peer_block.transactions.len());
+        for tx in &peer_block.transactions {
+            let decoded = SignedTransaction::decode_raw(&tx.raw).map_err(|e| {
+                EvmError::Sync(format!(
+                    "Invalid raw transaction signature in peer block {}: {e}",
+                    peer_block.header.number
+                ))
+            })?;
+            if decoded.hash != tx.hash
+                || decoded.sender != tx.sender
+                || decoded.nonce != tx.nonce
+                || decoded.to != tx.to
+                || decoded.value != tx.value
+                || decoded.data != tx.data
+            {
+                return Err(EvmError::Sync(format!(
+                    "Tampered transaction metadata in peer block {} for tx {}",
+                    peer_block.header.number, tx.hash
+                )));
+            }
+            verified_txs.push(decoded);
+        }
+
+        let db_snapshot = guard.db.clone();
+        let prev_logs_len = guard.logs.len();
         let (replayed, receipts) = self.execute_and_seal_locked(
             &mut guard,
-            peer_block.transactions.clone(),
+            verified_txs,
             Some(peer_block.header.timestamp),
             Some(peer_block.header.proposer),
             false,
         )?;
         if replayed.hash != peer_block.hash {
+            // Atomically roll back in-memory state if replayed block hash diverges
+            guard.db = db_snapshot;
+            guard.blocks.pop();
+            guard.block_by_hash.remove(&replayed.hash);
+            for tx in &replayed.transactions {
+                guard.txs.remove(&tx.hash);
+                guard.receipts.remove(&tx.hash);
+            }
+            guard.logs.truncate(prev_logs_len);
             return Err(EvmError::Sync(format!(
                 "Replayed block hash mismatch at height {}: expected {}, got {}",
                 peer_block.header.number, peer_block.hash, replayed.hash
@@ -814,7 +878,8 @@ impl ChainEngine {
         let proposer = override_proposer.unwrap_or(guard.proposer);
         let parent = guard.blocks.last().expect("genesis exists").clone();
         let next_num = parent.header.number + 1;
-        let timestamp = override_timestamp.unwrap_or_else(|| unix_now().max(parent.header.timestamp));
+        let timestamp =
+            override_timestamp.unwrap_or_else(|| unix_now().max(parent.header.timestamp));
 
         // Pre-validate chain_id and consecutive per-sender nonces before mutating state
         let mut expected_nonces: HashMap<Address, u64> = HashMap::new();
@@ -1094,7 +1159,9 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        let recipient: Address = "0x000000000000000000000000000000000000dEaD".parse().unwrap();
+        let recipient: Address = "0x000000000000000000000000000000000000dEaD"
+            .parse()
+            .unwrap();
         let amount = U256::from(5_000_000_000_000_000_000u128); // 5 DCTY
 
         let tx = SignedTransaction::sign_eip155(
@@ -1137,15 +1204,22 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        let recipient: Address = "0x000000000000000000000000000000000000bEEF".parse().unwrap();
+        let recipient: Address = "0x000000000000000000000000000000000000bEEF"
+            .parse()
+            .unwrap();
         let faucet_amt = U256::from(2_000_000_000_000_000_000u128);
         let transfer_amt = U256::from(3_000_000_000_000_000_000u128);
 
         let (blk1_hash, tx1_hash) = {
             let store = ChainStore::open(&db_path).unwrap();
-            let engine =
-                ChainEngine::new_with_store(genesis.clone(), proposer, cfg.clone(), vec![], Some(store))
-                    .unwrap();
+            let engine = ChainEngine::new_with_store(
+                genesis.clone(),
+                proposer,
+                cfg.clone(),
+                vec![],
+                Some(store),
+            )
+            .unwrap();
             engine.faucet_credit(recipient, faucet_amt);
             let tx = SignedTransaction::sign_eip155(
                 &sk,
@@ -1205,7 +1279,9 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        let target: Address = "0x000000000000000000000000000000000000c0de".parse().unwrap();
+        let target: Address = "0x000000000000000000000000000000000000c0de"
+            .parse()
+            .unwrap();
 
         // Enqueue 2 txs from sender0 (1 gwei) and 1 higher-fee tx from sender1 (5 gwei)
         let tx0_a = SignedTransaction::sign_eip155(
@@ -1260,5 +1336,73 @@ mod tests {
         assert_eq!(blk.transactions[2].hash, tx0_b.hash);
         assert_eq!(engine.get_balance(target), U256::from(600u64));
         assert_eq!(engine.mempool_status().pending, 0);
+    }
+
+    #[test]
+    fn apply_peer_block_rejects_forged_and_rolls_back_divergent_state() {
+        let genesis = GenesisConfig::default_dev(999001, "Dacity Chain", "DCTY");
+        let proposer = genesis.accounts[0].address;
+        let cfg = SnowmanConfig {
+            k: 3,
+            alpha: 2,
+            beta: 4,
+        };
+        let node_a = ChainEngine::new(genesis.clone(), proposer, cfg.clone(), vec![]).unwrap();
+        let node_b = ChainEngine::new(genesis.clone(), proposer, cfg, vec![]).unwrap();
+
+        let sk0 = SigningKey::from_slice(
+            &hex::decode("ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80")
+                .unwrap(),
+        )
+        .unwrap();
+        let target: Address = "0x000000000000000000000000000000000000CAFE"
+            .parse()
+            .unwrap();
+        let amount = U256::from(1_000_000_000_000_000_000u128);
+        let tx = SignedTransaction::sign_eip155(
+            &sk0,
+            999001,
+            0,
+            1_000_000_000,
+            21_000,
+            Some(target),
+            amount,
+            Bytes::new(),
+        )
+        .unwrap();
+        let (valid_block, _) = node_a.submit_signed_tx(tx).unwrap();
+
+        // 1. Wrong chain_id rejected
+        let mut wrong_chain = valid_block.clone();
+        wrong_chain.header.chain_id = 1;
+        wrong_chain.hash = wrong_chain.header.compute_hash();
+        assert!(matches!(
+            node_b.apply_peer_block(wrong_chain),
+            Err(EvmError::ChainIdMismatch { .. })
+        ));
+
+        // 2. Declared hash mismatch rejected
+        let mut bad_hash = valid_block.clone();
+        bad_hash.hash = B256::repeat_byte(0xAA);
+        assert!(node_b.apply_peer_block(bad_hash).is_err());
+
+        // 3. Spoofed sender field inside peer block rejected
+        let mut spoofed = valid_block.clone();
+        spoofed.transactions[0].sender = target;
+        assert!(node_b.apply_peer_block(spoofed).is_err());
+
+        // 4. Recomputed state_root divergence triggers atomic state rollback
+        let mut divergent = valid_block.clone();
+        divergent.header.state_root = B256::repeat_byte(0xFF);
+        divergent.hash = divergent.header.compute_hash();
+        assert!(node_b.apply_peer_block(divergent).is_err());
+        assert_eq!(node_b.block_number(), 0);
+        assert_eq!(node_b.get_balance(target), U256::ZERO);
+
+        // 5. Genuine peer block applies cleanly afterward
+        node_b.apply_peer_block(valid_block.clone()).unwrap();
+        assert_eq!(node_b.block_number(), 1);
+        assert_eq!(node_b.latest_block().hash, valid_block.hash);
+        assert_eq!(node_b.get_balance(target), amount);
     }
 }

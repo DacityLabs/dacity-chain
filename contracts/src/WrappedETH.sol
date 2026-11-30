@@ -19,6 +19,7 @@ contract WrappedETH {
     event Approval(address indexed owner, address indexed spender, uint256 value);
 
     error OnlyBridge();
+    error InvalidRecipient();
     error InsufficientBalance();
     error InsufficientAllowance();
 
@@ -28,7 +29,7 @@ contract WrappedETH {
     }
 
     constructor(address _bridge) {
-        require(_bridge != address(0), "zero bridge");
+        if (_bridge == address(0)) revert InvalidRecipient();
         bridge = _bridge;
     }
 
@@ -54,6 +55,7 @@ contract WrappedETH {
     }
 
     function mint(address to, uint256 amount) external onlyBridge {
+        if (to == address(0)) revert InvalidRecipient();
         totalSupply += amount;
         balanceOf[to] += amount;
         emit Transfer(address(0), to, amount);
@@ -68,6 +70,7 @@ contract WrappedETH {
     }
 
     function _transfer(address from, address to, uint256 amount) internal {
+        if (to == address(0)) revert InvalidRecipient();
         uint256 bal = balanceOf[from];
         if (bal < amount) revert InsufficientBalance();
         balanceOf[from] = bal - amount;

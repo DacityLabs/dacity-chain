@@ -7,9 +7,14 @@ import "./WrappedETH.sol";
 /// @notice Dacity Chain side of the canonical bidirectional ETH bridge.
 ///         Mints 1:1 wETH on verified Ethereum deposit proofs and burns wETH to unlock ETH on Ethereum.
 contract DacityBridge {
+    /// @dev Upper bound for canonical low-s ECDSA signatures (EIP-2 malleability guard).
+    uint256 private constant SECP256K1_HALF_N =
+        0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0;
+
     WrappedETH public immutable weth;
     uint256 public immutable threshold;
     uint256 public withdrawalNonce;
+    uint256 private _reentrancyLock = 1;
 
     mapping(address => bool) public isValidator;
     mapping(bytes32 => bool) public processedDeposits;
@@ -35,13 +40,22 @@ contract DacityBridge {
     error InvalidThreshold();
     error QuorumNotMet();
     error DuplicateOrInvalidValidator();
+    error Reentrancy();
+
+    modifier nonReentrant() {
+        if (_reentrancyLock != 1) revert Reentrancy();
+        _reentrancyLock = 2;
+        _;
+        _reentrancyLock = 1;
+    }
 
     constructor(address[] memory validators, uint256 _threshold) {
         if (_threshold == 0 || _threshold > validators.length) revert InvalidThreshold();
         threshold = _threshold;
         for (uint256 i = 0; i < validators.length; i++) {
-            require(validators[i] != address(0), "zero validator");
-            isValidator[validators[i]] = true;
+            address v = validators[i];
+            if (v == address(0) || isValidator[v]) revert DuplicateOrInvalidValidator();
+            isValidator[v] = true;
         }
         weth = new WrappedETH(address(this));
     }
@@ -53,7 +67,7 @@ contract DacityBridge {
         uint256 amount,
         uint256 srcChainId,
         bytes[] calldata signatures
-    ) external {
+    ) external nonReentrant {
         if (processedDeposits[depositId]) revert AlreadyProcessed();
         if (amount == 0) revert ZeroAmount();
         if (recipient == address(0)) revert InvalidRecipient();
@@ -76,7 +90,7 @@ contract DacityBridge {
 
         for (uint256 i = 0; i < signatures.length; i++) {
             address signer = _recover(ethSigned, signatures[i]);
-            if (!isValidator[signer]) revert DuplicateOrInvalidValidator();
+            if (signer == address(0) || !isValidator[signer]) revert DuplicateOrInvalidValidator();
             for (uint256 j = 0; j < validCount; j++) {
                 if (seen[j] == signer) revert DuplicateOrInvalidValidator();
             }
@@ -97,7 +111,7 @@ contract DacityBridge {
         address recipient,
         uint256 amount,
         uint256 dstChainId
-    ) external returns (bytes32 withdrawalId) {
+    ) external nonReentrant returns (bytes32 withdrawalId) {
         if (amount == 0) revert ZeroAmount();
         if (recipient == address(0)) revert InvalidRecipient();
 
@@ -121,6 +135,7 @@ contract DacityBridge {
             s := calldataload(add(sig.offset, 32))
             v := byte(0, calldataload(add(sig.offset, 64)))
         }
+        if (uint256(s) > SECP256K1_HALF_N) return address(0);
         if (v < 27) v += 27;
         if (v != 27 && v != 28) return address(0);
         return ecrecover(ethSignedHash, v, r, s);

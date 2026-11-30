@@ -10,6 +10,8 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/DacityLabs/dacity-chain/actions/workflows/ci.yml"><img src="https://github.com/DacityLabs/dacity-chain/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/DacityLabs/dacity-chain/actions/workflows/security.yml"><img src="https://github.com/DacityLabs/dacity-chain/actions/workflows/security.yml/badge.svg" alt="Security" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-F30F97.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/rust-workspace%20(9%20crates)-orange.svg" alt="Rust" />
   <img src="https://img.shields.io/badge/consensus-Snowman%20Fast%20Finality-9EF052.svg" alt="Consensus" />
@@ -128,11 +130,13 @@ docker compose -f docker/docker-compose.yml up --build
 
 ---
 
-## Documentation
+## Documentation & Governance
 
 - [**Architecture**](docs/ARCHITECTURE.md) — Consensus, Priority Mempool, SQLite WAL, WebSocket, Prometheus & Workbench design
 - [**Cross-Chain ETH Settlement**](docs/CROSS_CHAIN_ETH.md) — Lock/Mint, Burn/Unlock & 1-click `DCTY -> ETH` flow
 - [**Ethereum Sepolia Free Testnet**](docs/SEPOLIA_TESTNET.md) — `$0` deployment to Sepolia (`11155111`)
+- [**Contributing Guide**](CONTRIBUTING.md) — Local quality gate (`make check`), coding standards & PR checklist
+- [**Security Policy**](SECURITY.md) — Vulnerability disclosure & production node hardening (`--disable-faucet`, `--genesis-file`)
 
 ---
 

@@ -6,14 +6,18 @@ import "./WrappedETH.sol";
 
 /// @title DacityAMM
 /// @notice Permissionless constant-product AMM (native DCTY <-> bridged wETH, 0.30% LP fee)
-///         with atomic one-click `swapNativeAndBridgeToETH` conversion directly to Ethereum ETH.
+///         with atomic one-click `swapNativeAndBridgeToETH` conversion directly to Ethereum ETH,
+///         protected by reentrancy guards and initial MINIMUM_LIQUIDITY lock.
 contract DacityAMM {
+    uint256 public constant MINIMUM_LIQUIDITY = 1_000;
+
     DacityBridge public immutable bridge;
     WrappedETH public immutable weth;
 
     uint256 public reserveNative;
     uint256 public reserveWeth;
     uint256 public totalShares;
+    uint256 private _reentrancyLock = 1;
     mapping(address => uint256) public shares;
 
     event LiquidityAdded(address indexed provider, uint256 nativeAmt, uint256 wethAmt, uint256 mintedShares);
@@ -31,6 +35,14 @@ contract DacityAMM {
     error InsufficientLiquidity();
     error SlippageExceeded();
     error TransferFailed();
+    error Reentrancy();
+
+    modifier nonReentrant() {
+        if (_reentrancyLock != 1) revert Reentrancy();
+        _reentrancyLock = 2;
+        _;
+        _reentrancyLock = 1;
+    }
 
     constructor(address _bridge) {
         require(_bridge != address(0), "zero bridge");
@@ -38,12 +50,17 @@ contract DacityAMM {
         weth = bridge.weth();
     }
 
-    function addLiquidity(uint256 wethAmount) external payable returns (uint256 minted) {
+    function addLiquidity(uint256 wethAmount) external payable nonReentrant returns (uint256 minted) {
         if (msg.value == 0 || wethAmount == 0) revert ZeroInput();
         require(weth.transferFrom(msg.sender, address(this), wethAmount), "weth transfer failed");
 
         if (totalShares == 0) {
-            minted = _sqrt(msg.value * wethAmount);
+            uint256 root = _sqrt(msg.value * wethAmount);
+            if (root <= MINIMUM_LIQUIDITY) revert InsufficientLiquidity();
+            minted = root - MINIMUM_LIQUIDITY;
+            // Permanently lock MINIMUM_LIQUIDITY at address(0) to prevent first-depositor inflation attacks
+            shares[address(0)] = MINIMUM_LIQUIDITY;
+            totalShares = MINIMUM_LIQUIDITY;
         } else {
             uint256 shareA = (msg.value * totalShares) / reserveNative;
             uint256 shareB = (wethAmount * totalShares) / reserveWeth;
@@ -59,7 +76,11 @@ contract DacityAMM {
         emit LiquidityAdded(msg.sender, msg.value, wethAmount, minted);
     }
 
-    function removeLiquidity(uint256 shareAmount) external returns (uint256 nativeOut, uint256 wethOut) {
+    function removeLiquidity(uint256 shareAmount)
+        external
+        nonReentrant
+        returns (uint256 nativeOut, uint256 wethOut)
+    {
         if (shareAmount == 0 || shares[msg.sender] < shareAmount) revert InsufficientLiquidity();
 
         nativeOut = (shareAmount * reserveNative) / totalShares;
@@ -84,7 +105,7 @@ contract DacityAMM {
     }
 
     /// @notice Swaps native DCTY for bridged wETH on Dacity Chain.
-    function swapNativeForWeth(uint256 minWethOut) external payable returns (uint256 wethOut) {
+    function swapNativeForWeth(uint256 minWethOut) external payable nonReentrant returns (uint256 wethOut) {
         if (msg.value == 0) revert ZeroInput();
         wethOut = getAmountOut(msg.value, reserveNative, reserveWeth);
         if (wethOut < minWethOut) revert SlippageExceeded();
@@ -97,7 +118,11 @@ contract DacityAMM {
     }
 
     /// @notice Swaps bridged wETH for native DCTY on Dacity Chain.
-    function swapWethForNative(uint256 wethIn, uint256 minNativeOut) external returns (uint256 nativeOut) {
+    function swapWethForNative(uint256 wethIn, uint256 minNativeOut)
+        external
+        nonReentrant
+        returns (uint256 nativeOut)
+    {
         if (wethIn == 0) revert ZeroInput();
         nativeOut = getAmountOut(wethIn, reserveWeth, reserveNative);
         if (nativeOut < minNativeOut) revert SlippageExceeded();
@@ -117,7 +142,7 @@ contract DacityAMM {
         uint256 minEthOut,
         address ethRecipient,
         uint256 dstChainId
-    ) external payable returns (bytes32 withdrawalId, uint256 ethOut) {
+    ) external payable nonReentrant returns (bytes32 withdrawalId, uint256 ethOut) {
         if (msg.value == 0) revert ZeroInput();
         ethOut = getAmountOut(msg.value, reserveNative, reserveWeth);
         if (ethOut < minEthOut) revert SlippageExceeded();

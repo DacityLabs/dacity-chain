@@ -131,7 +131,12 @@ fn signing_key_address(sk: &SigningKey) -> Address {
     Address::from_slice(&hash.as_slice()[12..])
 }
 
-async fn rpc_call(client: &reqwest::Client, url: &str, method: &str, params: Value) -> Result<Value> {
+async fn rpc_call(
+    client: &reqwest::Client,
+    url: &str,
+    method: &str,
+    params: Value,
+) -> Result<Value> {
     let resp = client
         .post(url)
         .json(&json!({
@@ -264,17 +269,27 @@ async fn is_already_processed_onchain(
     false
 }
 
-/// Signs and submits a contract transaction with dynamic gas pricing, gas estimation, and pending nonce.
-async fn send_contract_tx(
-    client: &reqwest::Client,
-    rpc_url: &str,
+struct ContractTxRequest<'a> {
+    rpc_url: &'a str,
     chain_id: u64,
-    relayer_sk: &SigningKey,
+    relayer_sk: &'a SigningKey,
     to: Address,
     calldata: Bytes,
     min_gas_gwei: u64,
     max_gas_gwei: u64,
-) -> Result<String> {
+}
+
+/// Signs and submits a contract transaction with dynamic gas pricing, gas estimation, and pending nonce.
+async fn send_contract_tx(client: &reqwest::Client, req: ContractTxRequest<'_>) -> Result<String> {
+    let ContractTxRequest {
+        rpc_url,
+        chain_id,
+        relayer_sk,
+        to,
+        calldata,
+        min_gas_gwei,
+        max_gas_gwei,
+    } = req;
     let sender = signing_key_address(relayer_sk);
     let sender_hex = format!("0x{}", hex::encode(sender.as_slice()));
     let to_hex = format!("0x{}", hex::encode(to.as_slice()));
@@ -412,14 +427,20 @@ async fn main() -> Result<()> {
 
     // Connectivity pre-flight check (critical for Sepolia validation)
     if args.check_only {
-        let eth_cid = parse_hex_u64(&rpc_call(&client, &args.eth_rpc, "eth_chainId", json!([])).await?)?;
-        let eth_head = parse_hex_u64(&rpc_call(&client, &args.eth_rpc, "eth_blockNumber", json!([])).await?)?;
-        let eth_gas = parse_hex_u128(&rpc_call(&client, &args.eth_rpc, "eth_gasPrice", json!([])).await?)?;
+        let eth_cid =
+            parse_hex_u64(&rpc_call(&client, &args.eth_rpc, "eth_chainId", json!([])).await?)?;
+        let eth_head =
+            parse_hex_u64(&rpc_call(&client, &args.eth_rpc, "eth_blockNumber", json!([])).await?)?;
+        let eth_gas =
+            parse_hex_u128(&rpc_call(&client, &args.eth_rpc, "eth_gasPrice", json!([])).await?)?;
         let eth_bal = rpc_call(
             &client,
             &args.eth_rpc,
             "eth_getBalance",
-            json!([format!("0x{}", hex::encode(relayer_addr.as_slice())), "latest"]),
+            json!([
+                format!("0x{}", hex::encode(relayer_addr.as_slice())),
+                "latest"
+            ]),
         )
         .await?;
 
@@ -522,7 +543,8 @@ async fn main() -> Result<()> {
                             if topics.len() < 4 {
                                 continue;
                             }
-                            let Ok(deposit_id) = topics[1].as_str().unwrap_or("").parse::<B256>() else {
+                            let Ok(deposit_id) = topics[1].as_str().unwrap_or("").parse::<B256>()
+                            else {
                                 continue;
                             };
                             if processed_deposits.contains(&deposit_id) {
@@ -538,15 +560,19 @@ async fn main() -> Result<()> {
                             .await
                             {
                                 processed_deposits.insert(deposit_id);
-                                let _ = store.mark_processed("deposit", deposit_id, "onchain-existing");
+                                let _ =
+                                    store.mark_processed("deposit", deposit_id, "onchain-existing");
                                 continue;
                             }
 
-                            let Ok(rec_topic) = topics[3].as_str().unwrap_or("").parse::<B256>() else {
+                            let Ok(rec_topic) = topics[3].as_str().unwrap_or("").parse::<B256>()
+                            else {
                                 continue;
                             };
                             let recipient = Address::from_slice(&rec_topic.as_slice()[12..32]);
-                            let Ok(data) = decode_hex_bytes(data_hex) else { continue };
+                            let Ok(data) = decode_hex_bytes(data_hex) else {
+                                continue;
+                            };
                             if data.len() < 64 {
                                 continue;
                             }
@@ -580,13 +606,15 @@ async fn main() -> Result<()> {
 
                             match send_contract_tx(
                                 &client,
-                                &args.dacity_rpc,
-                                args.dacity_chain_id,
-                                &relayer_sk,
-                                dacity_bridge,
-                                calldata,
-                                args.min_gas_price_gwei,
-                                args.max_gas_price_gwei,
+                                ContractTxRequest {
+                                    rpc_url: &args.dacity_rpc,
+                                    chain_id: args.dacity_chain_id,
+                                    relayer_sk: &relayer_sk,
+                                    to: dacity_bridge,
+                                    calldata,
+                                    min_gas_gwei: args.min_gas_price_gwei,
+                                    max_gas_gwei: args.max_gas_price_gwei,
+                                },
                             )
                             .await
                             {
@@ -616,7 +644,9 @@ async fn main() -> Result<()> {
         }
 
         // 2. Poll Dacity Bridge `WithdrawalInitiated` events -> Unlock real ETH on Ethereum Vault
-        if let Ok(head_val) = rpc_call(&client, &args.dacity_rpc, "eth_blockNumber", json!([])).await {
+        if let Ok(head_val) =
+            rpc_call(&client, &args.dacity_rpc, "eth_blockNumber", json!([])).await
+        {
             if let Ok(dacity_head) = parse_hex_u64(&head_val) {
                 match fetch_logs_chunked(
                     &client,
@@ -638,7 +668,9 @@ async fn main() -> Result<()> {
                             if topics.len() < 4 {
                                 continue;
                             }
-                            let Ok(withdrawal_id) = topics[1].as_str().unwrap_or("").parse::<B256>() else {
+                            let Ok(withdrawal_id) =
+                                topics[1].as_str().unwrap_or("").parse::<B256>()
+                            else {
                                 continue;
                             };
                             if processed_withdrawals.contains(&withdrawal_id) {
@@ -662,11 +694,14 @@ async fn main() -> Result<()> {
                                 continue;
                             }
 
-                            let Ok(rec_topic) = topics[3].as_str().unwrap_or("").parse::<B256>() else {
+                            let Ok(rec_topic) = topics[3].as_str().unwrap_or("").parse::<B256>()
+                            else {
                                 continue;
                             };
                             let recipient = Address::from_slice(&rec_topic.as_slice()[12..32]);
-                            let Ok(data) = decode_hex_bytes(data_hex) else { continue };
+                            let Ok(data) = decode_hex_bytes(data_hex) else {
+                                continue;
+                            };
                             if data.len() < 64 {
                                 continue;
                             }
@@ -700,13 +735,15 @@ async fn main() -> Result<()> {
 
                             match send_contract_tx(
                                 &client,
-                                &args.eth_rpc,
-                                args.eth_chain_id,
-                                &relayer_sk,
-                                eth_vault,
-                                calldata,
-                                args.min_gas_price_gwei,
-                                args.max_gas_price_gwei,
+                                ContractTxRequest {
+                                    rpc_url: &args.eth_rpc,
+                                    chain_id: args.eth_chain_id,
+                                    relayer_sk: &relayer_sk,
+                                    to: eth_vault,
+                                    calldata,
+                                    min_gas_gwei: args.min_gas_price_gwei,
+                                    max_gas_gwei: args.max_gas_price_gwei,
+                                },
                             )
                             .await
                             {

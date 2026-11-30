@@ -216,6 +216,7 @@ pub fn build_p2p_router(state: P2pState) -> Router {
         .route("/p2p/blocks/{number}", get(handle_get_block))
         .route("/p2p/poll", post(handle_poll))
         .route("/p2p/gossip/block", post(handle_gossip_block))
+        .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024))
         .with_state(state)
 }
 

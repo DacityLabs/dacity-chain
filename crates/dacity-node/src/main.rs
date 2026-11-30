@@ -47,6 +47,14 @@ struct Args {
     #[arg(long, env = "DACITY_DATA_DIR")]
     data_dir: Option<PathBuf>,
 
+    /// Optional custom JSON genesis file (overrides built-in devnet genesis for production networks)
+    #[arg(long, env = "DACITY_GENESIS_FILE")]
+    genesis_file: Option<PathBuf>,
+
+    /// Disable the `dacity_faucet` RPC method (recommended for public/production networks)
+    #[arg(long, env = "DACITY_DISABLE_FAUCET", default_value_t = false)]
+    disable_faucet: bool,
+
     /// Block production interval in milliseconds (0 = instant single-tx sealing, >0 = priority mempool batching)
     #[arg(long, env = "DACITY_BLOCK_INTERVAL_MS", default_value_t = 0)]
     block_interval_ms: u64,
@@ -189,11 +197,15 @@ async fn main() -> anyhow::Result<()> {
         .filter(|s| !s.is_empty())
         .collect();
 
-    let genesis = GenesisConfig::default_dev(
-        args.chain_id,
-        args.chain_name.clone(),
-        args.symbol.clone(),
-    );
+    let genesis = match &args.genesis_file {
+        Some(path) => {
+            let raw = std::fs::read_to_string(path)?;
+            serde_json::from_str::<GenesisConfig>(&raw)?
+        }
+        None => {
+            GenesisConfig::default_dev(args.chain_id, args.chain_name.clone(), args.symbol.clone())
+        }
+    };
 
     let validators = vec![
         ValidatorInfo {
@@ -241,18 +253,20 @@ async fn main() -> anyhow::Result<()> {
         block_tx: Some(block_tx.clone()),
         bridge_meta: load_bridge_metadata(&args),
         mempool_mode,
+        faucet_enabled: !args.disable_faucet,
         rpc_requests: Arc::new(AtomicU64::new(0)),
         ws_subscribers: Arc::new(AtomicU64::new(0)),
     };
 
     info!(
-        "Starting {} (chainId={}, symbol={}, validator={}, height={}, storage={}, mempool_mode={} ({}ms), rpc=http://{}, p2p={}, peers={:?})",
+        "Starting {} (chainId={}, symbol={}, validator={}, height={}, storage={}, faucet={}, mempool_mode={} ({}ms), rpc=http://{}, p2p={}, peers={:?})",
         args.chain_name,
-        args.chain_id,
-        args.symbol,
+        engine.chain_id(),
+        engine.symbol(),
         args.validator_id,
         engine.block_number(),
         engine.storage_backend(),
+        !args.disable_faucet,
         mempool_mode,
         args.block_interval_ms,
         args.rpc_addr,
@@ -305,7 +319,33 @@ async fn main() -> anyhow::Result<()> {
     tokio::select! {
         res = rpc_handle => { res??; }
         res = p2p_handle => { res??; }
+        _ = shutdown_signal() => {
+            info!("Shutdown signal received — flushing state and stopping dacity-node cleanly");
+        }
     }
 
     Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {}
+        () = terminate => {}
+    }
 }

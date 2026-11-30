@@ -83,10 +83,15 @@ impl BlockAttestation {
         keccak256(&buf)
     }
 
-    pub fn sign(sk: &SigningKey, chain_id: u64, height: u64, block_hash: B256) -> Result<Self, ConsensusError> {
+    pub fn sign(
+        sk: &SigningKey,
+        chain_id: u64,
+        height: u64,
+        block_hash: B256,
+    ) -> Result<Self, ConsensusError> {
         let digest = Self::digest(chain_id, height, block_hash);
-        let (r, s, y_parity) = sign_digest(sk, &digest)
-            .map_err(|e| ConsensusError::BadSignature(e.to_string()))?;
+        let (r, s, y_parity) =
+            sign_digest(sk, &digest).map_err(|e| ConsensusError::BadSignature(e.to_string()))?;
         Ok(Self {
             chain_id,
             height,
@@ -391,7 +396,10 @@ mod tests {
         // 1 poll for fork_a
         let mut p_a = HashMap::new();
         p_a.insert(fork_a, 4);
-        assert!(matches!(engine.record_poll(&p_a), PollOutcome::Progressed { consecutive: 1, .. }));
+        assert!(matches!(
+            engine.record_poll(&p_a),
+            PollOutcome::Progressed { consecutive: 1, .. }
+        ));
 
         // Split vote (no quorum) resets streak
         let mut split = HashMap::new();
@@ -402,8 +410,14 @@ mod tests {
         // Network converges on fork_b
         let mut p_b = HashMap::new();
         p_b.insert(fork_b, 5);
-        assert!(matches!(engine.record_poll(&p_b), PollOutcome::Progressed { consecutive: 1, .. }));
-        assert!(matches!(engine.record_poll(&p_b), PollOutcome::Progressed { consecutive: 2, .. }));
+        assert!(matches!(
+            engine.record_poll(&p_b),
+            PollOutcome::Progressed { consecutive: 1, .. }
+        ));
+        assert!(matches!(
+            engine.record_poll(&p_b),
+            PollOutcome::Progressed { consecutive: 2, .. }
+        ));
         assert_eq!(
             engine.record_poll(&p_b),
             PollOutcome::Finalized {
@@ -424,7 +438,9 @@ mod tests {
         let att1 = BlockAttestation::sign(&sks[1], 999001, 42, block_hash).unwrap();
         let att2 = BlockAttestation::sign(&sks[2], 999001, 42, block_hash).unwrap();
 
-        assert!(engine.verify_quorum_certificate(42, block_hash, &[att0.clone()]).is_err());
+        assert!(engine
+            .verify_quorum_certificate(42, block_hash, std::slice::from_ref(&att0))
+            .is_err());
         let stake = engine
             .verify_quorum_certificate(42, block_hash, &[att0, att1, att2])
             .unwrap();

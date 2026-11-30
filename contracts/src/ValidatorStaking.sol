@@ -13,6 +13,7 @@ contract ValidatorStaking {
 
     uint256 public immutable minStake;
     uint256 public totalStaked;
+    uint256 private _reentrancyLock = 1;
     address[] public validatorList;
     mapping(address => Validator) public validators;
 
@@ -24,12 +25,20 @@ contract ValidatorStaking {
     error AlreadyRegistered();
     error NotRegistered();
     error TransferFailed();
+    error Reentrancy();
+
+    modifier nonReentrant() {
+        if (_reentrancyLock != 1) revert Reentrancy();
+        _reentrancyLock = 2;
+        _;
+        _reentrancyLock = 1;
+    }
 
     constructor(uint256 _minStake) {
         minStake = _minStake;
     }
 
-    function registerValidator(string calldata nodeId) external payable {
+    function registerValidator(string calldata nodeId) external payable nonReentrant {
         if (msg.value < minStake) revert InsufficientStake();
         if (validators[msg.sender].active) revert AlreadyRegistered();
 
@@ -45,15 +54,16 @@ contract ValidatorStaking {
         emit ValidatorRegistered(msg.sender, nodeId, msg.value);
     }
 
-    function addStake() external payable {
+    function addStake() external payable nonReentrant {
         Validator storage v = validators[msg.sender];
         if (!v.active) revert NotRegistered();
+        if (msg.value == 0) revert InsufficientStake();
         v.stake += msg.value;
         totalStaked += msg.value;
         emit StakeIncreased(msg.sender, msg.value, v.stake);
     }
 
-    function exitValidator() external {
+    function exitValidator() external nonReentrant {
         Validator storage v = validators[msg.sender];
         if (!v.active) revert NotRegistered();
         uint256 amount = v.stake;

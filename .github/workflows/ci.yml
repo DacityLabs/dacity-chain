@@ -6,8 +6,35 @@ on:
   pull_request:
     branches: ["main"]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  rust-and-e2e:
+  rust-lint:
+    name: Rust Format & Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (rustfmt + clippy)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  rust-test-and-bench:
+    name: Rust Tests, Build & Bench Smoke
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,20 +42,61 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - uses: Swatinem/rust-cache@v2
+
       - name: Run Rust workspace unit tests
         run: cargo test --workspace
 
-      - name: Build dacity-node & dacity-relayer
+      - name: Build all workspace binaries
         run: cargo build --workspace
+
+      - name: Run TPS & finality benchmark smoke test
+        run: ./target/debug/dacity-bench --txs 100 --accounts 5 --block-interval-ms 25
+
+  contracts-and-e2e:
+    name: Contracts, TypeCheck, Audit & 10-Test E2E
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build dacity-node & dacity-relayer
+        run: cargo build --bin dacity-node --bin dacity-relayer
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "contracts/package-lock.json"
 
-      - name: Compile Solidity contracts & run dual-chain ETH bridge E2E test
+      - name: Install, audit, typecheck, compile & run 10-test dual-chain E2E
         working-directory: contracts
         run: |
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
+          npm audit --audit-level=high
+          npm run typecheck
           npm run compile
           npm run test:e2e
+
+  docker-build:
+    name: Docker Image Build Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build multi-stage production image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
