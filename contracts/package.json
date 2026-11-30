@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "compile": "tsx scripts/compile.ts",
-    "test:e2e": "tsx scripts/e2e-crosschain-eth.ts"
+    "test:e2e": "tsx scripts/e2e-crosschain-eth.ts",
+    "check:sepolia": "tsx scripts/check-sepolia.ts",
+    "deploy:sepolia": "tsx scripts/deploy-sepolia.ts",
+    "demo:sepolia": "tsx scripts/bridge-sepolia-demo.ts"
   },
   "dependencies": {
     "ethers": "^6.13.5",

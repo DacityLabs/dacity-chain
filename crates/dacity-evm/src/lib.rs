@@ -2,6 +2,7 @@ use dacity_consensus::{ConsensusStatus, SnowmanConfig, SnowmanEngine, ValidatorI
 use dacity_primitives::{
     keccak256, Block, BlockHeader, GenesisConfig, SignedTransaction, StoredLog, TransactionReceipt,
 };
+use dacity_storage::ChainStore;
 use parking_lot::RwLock;
 use revm::{
     db::InMemoryDB,
@@ -12,6 +13,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
+
+/// Deterministic Genesis Block timestamp (2025-01-01T00:00:00Z) so all validators and restarts
+/// derive the exact same genesis block hash.
+pub const GENESIS_TIMESTAMP: u64 = 1_735_689_600;
 
 #[derive(Debug, Error)]
 pub enum EvmError {
@@ -25,6 +30,8 @@ pub enum EvmError {
     Revert(String),
     #[error("Block sync mismatch: {0}")]
     Sync(String),
+    #[error("Storage persistence error: {0}")]
+    Storage(String),
 }
 
 #[derive(Debug, Clone)]
@@ -62,6 +69,7 @@ pub struct ChainInner {
     pub receipts: HashMap<B256, TransactionReceipt>,
     pub logs: Vec<StoredLog>,
     pub consensus: SnowmanEngine,
+    pub store: Option<ChainStore>,
 }
 
 #[derive(Clone)]
@@ -76,6 +84,19 @@ impl ChainEngine {
         snowman_cfg: SnowmanConfig,
         validators: Vec<ValidatorInfo>,
     ) -> anyhow::Result<Self> {
+        Self::new_with_store(genesis, proposer, snowman_cfg, validators, None)
+    }
+
+    /// Initializes `ChainEngine`, optionally backed by a persistent SQLite WAL `ChainStore`.
+    /// When `store` already contains blocks from a previous run, deterministically replays every
+    /// persisted faucet credit and block through `revm` and verifies every replayed block hash.
+    pub fn new_with_store(
+        genesis: GenesisConfig,
+        proposer: Address,
+        snowman_cfg: SnowmanConfig,
+        validators: Vec<ValidatorInfo>,
+        store: Option<ChainStore>,
+    ) -> anyhow::Result<Self> {
         let mut db = InMemoryDB::default();
         for acc in &genesis.accounts {
             db.insert_account_info(
@@ -89,12 +110,17 @@ impl ChainEngine {
             );
         }
 
+        let genesis_proposer = genesis
+            .accounts
+            .first()
+            .map(|a| a.address)
+            .unwrap_or(proposer);
         let genesis_header = BlockHeader {
             number: 0,
             parent_hash: B256::ZERO,
-            timestamp: unix_now(),
+            timestamp: GENESIS_TIMESTAMP,
             chain_id: genesis.chain_id,
-            proposer,
+            proposer: genesis_proposer,
             gas_limit: genesis.block_gas_limit,
             gas_used: 0,
             base_fee_per_gas: genesis.base_fee_per_gas,
@@ -102,15 +128,33 @@ impl ChainEngine {
             receipts_root: B256::ZERO,
             state_root: keccak256(b"dacity-genesis-state"),
         };
-        let genesis_block = Block::new(genesis_header, vec![], true);
-        let genesis_hash = genesis_block.hash;
+        let default_genesis_block = Block::new(genesis_header, vec![], true);
 
+        let (genesis_block, persisted_blocks, persisted_faucets) = if let Some(ref st) = store {
+            st.init_or_verify_genesis(&genesis, &default_genesis_block)?;
+            let all_blocks = st.load_all_blocks()?;
+            let faucets = st.load_all_faucet_credits()?;
+            let g_blk = all_blocks
+                .first()
+                .cloned()
+                .unwrap_or_else(|| default_genesis_block.clone());
+            let rest = if all_blocks.len() > 1 {
+                all_blocks[1..].to_vec()
+            } else {
+                Vec::new()
+            };
+            (g_blk, rest, faucets)
+        } else {
+            (default_genesis_block, Vec::new(), Vec::new())
+        };
+
+        let genesis_hash = genesis_block.hash;
         let mut block_by_hash = HashMap::new();
         block_by_hash.insert(genesis_hash, 0);
 
         let consensus = SnowmanEngine::new(snowman_cfg, validators, genesis_hash)?;
 
-        Ok(Self {
+        let engine = Self {
             inner: Arc::new(RwLock::new(ChainInner {
                 genesis,
                 proposer,
@@ -121,12 +165,73 @@ impl ChainEngine {
                 receipts: HashMap::new(),
                 logs: Vec::new(),
                 consensus,
+                store,
             })),
-        })
+        };
+
+        // Deterministically replay persisted faucet credits and blocks on boot
+        if !persisted_blocks.is_empty() || !persisted_faucets.is_empty() {
+            let mut faucets_by_height: HashMap<u64, Vec<(Address, U256)>> = HashMap::new();
+            for fc in persisted_faucets {
+                faucets_by_height
+                    .entry(fc.at_block_number)
+                    .or_default()
+                    .push((fc.recipient, fc.amount_wei));
+            }
+
+            let mut guard = engine.inner.write();
+            if let Some(at_zero) = faucets_by_height.remove(&0) {
+                for (recipient, amount) in at_zero {
+                    let entry = guard.db.accounts.entry(recipient).or_default();
+                    entry.info.balance = entry.info.balance.saturating_add(amount);
+                }
+            }
+
+            for blk in persisted_blocks {
+                let expected_num = blk.header.number;
+                let (replayed, _) = engine.execute_and_seal_locked(
+                    &mut guard,
+                    blk.transactions.clone(),
+                    Some(blk.header.timestamp),
+                    Some(blk.header.proposer),
+                    false, // already persisted in SQLite
+                )?;
+                if replayed.hash != blk.hash {
+                    anyhow::bail!(
+                        "SQLite replay hash mismatch at block #{expected_num}: stored={}, replayed={}",
+                        blk.hash,
+                        replayed.hash
+                    );
+                }
+                if let Some(at_h) = faucets_by_height.remove(&expected_num) {
+                    for (recipient, amount) in at_h {
+                        let entry = guard.db.accounts.entry(recipient).or_default();
+                        entry.info.balance = entry.info.balance.saturating_add(amount);
+                    }
+                }
+            }
+        }
+
+        Ok(engine)
     }
 
     pub fn chain_id(&self) -> u64 {
         self.inner.read().genesis.chain_id
+    }
+
+    pub fn chain_name(&self) -> String {
+        self.inner.read().genesis.chain_name.clone()
+    }
+
+    pub fn symbol(&self) -> String {
+        self.inner.read().genesis.native_symbol.clone()
+    }
+
+    pub fn storage_backend(&self) -> String {
+        match &self.inner.read().store {
+            Some(st) => format!("sqlite-wal ({})", st.path_display()),
+            None => "in-memory".to_string(),
+        }
     }
 
     pub fn base_fee(&self) -> u128 {
@@ -135,6 +240,10 @@ impl ChainEngine {
 
     pub fn block_number(&self) -> u64 {
         self.inner.read().blocks.len().saturating_sub(1) as u64
+    }
+
+    pub fn total_tx_count(&self) -> usize {
+        self.inner.read().txs.len()
     }
 
     pub fn latest_block(&self) -> Block {
@@ -149,6 +258,62 @@ impl ChainEngine {
         let guard = self.inner.read();
         let &num = guard.block_by_hash.get(hash)?;
         guard.blocks.get(num as usize).cloned()
+    }
+
+    /// Returns blocks in reverse chronological order (newest first) for the block explorer.
+    pub fn recent_blocks(&self, limit: usize, offset: usize) -> Vec<Block> {
+        let guard = self.inner.read();
+        guard
+            .blocks
+            .iter()
+            .rev()
+            .skip(offset)
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+
+    /// Returns recent transactions with receipts and block timestamps (newest first).
+    pub fn recent_transactions(&self, limit: usize) -> Vec<(SignedTransaction, TransactionReceipt, u64)> {
+        let guard = self.inner.read();
+        let mut out = Vec::with_capacity(limit);
+        for blk in guard.blocks.iter().rev() {
+            for tx in blk.transactions.iter().rev() {
+                if let Some(receipt) = guard.receipts.get(&tx.hash) {
+                    out.push((tx.clone(), receipt.clone(), blk.header.timestamp));
+                    if out.len() >= limit {
+                        return out;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Returns recent transactions involving `addr` (as sender, recipient, or deployed contract).
+    pub fn transactions_for_address(
+        &self,
+        addr: Address,
+        limit: usize,
+    ) -> Vec<(SignedTransaction, TransactionReceipt, u64)> {
+        let guard = self.inner.read();
+        let mut out = Vec::with_capacity(limit);
+        for blk in guard.blocks.iter().rev() {
+            for tx in blk.transactions.iter().rev() {
+                if let Some(receipt) = guard.receipts.get(&tx.hash) {
+                    let involved = tx.sender == addr
+                        || tx.to == Some(addr)
+                        || receipt.contract_address == Some(addr);
+                    if involved {
+                        out.push((tx.clone(), receipt.clone(), blk.header.timestamp));
+                        if out.len() >= limit {
+                            return out;
+                        }
+                    }
+                }
+            }
+        }
+        out
     }
 
     pub fn get_balance(&self, addr: Address) -> U256 {
@@ -210,9 +375,13 @@ impl ChainEngine {
         self.inner.read().consensus.validators.clone()
     }
 
-    /// Testnet faucet: credits `amount_wei` to `recipient` in local/devnet mode.
+    /// Testnet faucet: credits `amount_wei` to `recipient` and persists the credit in SQLite if enabled.
     pub fn faucet_credit(&self, recipient: Address, amount_wei: U256) -> U256 {
         let mut guard = self.inner.write();
+        let current_height = guard.blocks.len().saturating_sub(1) as u64;
+        if let Some(ref store) = guard.store {
+            let _ = store.record_faucet_credit(current_height, recipient, amount_wei);
+        }
         let entry = guard.db.accounts.entry(recipient).or_default();
         entry.info.balance = entry.info.balance.saturating_add(amount_wei);
         entry.info.balance
@@ -342,10 +511,10 @@ impl ChainEngine {
     }
 
     /// Submits a signed raw transaction, executes it in `revm`, seals a new block,
-    /// and runs Snowman fast-finality consensus over the candidate block.
+    /// runs Snowman fast-finality consensus, and persists to SQLite WAL when enabled.
     pub fn submit_signed_tx(&self, tx: SignedTransaction) -> Result<(Block, TransactionReceipt), EvmError> {
         let mut guard = self.inner.write();
-        self.execute_and_seal_locked(&mut guard, vec![tx], None, None)
+        self.execute_and_seal_locked(&mut guard, vec![tx], None, None, true)
             .map(|(blk, mut receipts)| (blk, receipts.remove(0)))
     }
 
@@ -371,17 +540,23 @@ impl ChainEngine {
                 peer_block.header.number, peer_block.header.parent_hash, parent_hash
             )));
         }
-        let (replayed, _) = self.execute_and_seal_locked(
+        let (replayed, receipts) = self.execute_and_seal_locked(
             &mut guard,
             peer_block.transactions.clone(),
             Some(peer_block.header.timestamp),
             Some(peer_block.header.proposer),
+            false,
         )?;
         if replayed.hash != peer_block.hash {
             return Err(EvmError::Sync(format!(
                 "Replayed block hash mismatch at height {}: expected {}, got {}",
                 peer_block.header.number, peer_block.hash, replayed.hash
             )));
+        }
+        if let Some(ref store) = guard.store {
+            store
+                .save_block(&replayed, &receipts)
+                .map_err(|e| EvmError::Storage(e.to_string()))?;
         }
         Ok(())
     }
@@ -392,6 +567,7 @@ impl ChainEngine {
         txs: Vec<SignedTransaction>,
         override_timestamp: Option<u64>,
         override_proposer: Option<Address>,
+        persist: bool,
     ) -> Result<(Block, Vec<TransactionReceipt>), EvmError> {
         let chain_id = guard.genesis.chain_id;
         let base_fee = guard.genesis.base_fee_per_gas;
@@ -576,7 +752,16 @@ impl ChainEngine {
             guard.consensus.record_poll(&vote_map);
         }
 
-        // Commit block, txs, receipts, and logs to chain storage
+        // Persist atomically to SQLite WAL when enabled
+        if persist {
+            if let Some(ref store) = guard.store {
+                store
+                    .save_block(&block, &pending_receipts)
+                    .map_err(|e| EvmError::Storage(e.to_string()))?;
+            }
+        }
+
+        // Commit block, txs, receipts, and logs to in-memory indices
         guard.block_by_hash.insert(block_hash, next_num);
         guard.blocks.push(block.clone());
         for (idx, tx) in txs.into_iter().enumerate() {
@@ -674,5 +859,67 @@ mod tests {
         assert_eq!(receipt.status, 1);
         assert_eq!(engine.get_balance(recipient), amount);
         assert_eq!(engine.consensus_status().finalized_height, 1);
+    }
+
+    #[test]
+    fn persists_and_replays_state_across_restart() {
+        let db_path = std::env::temp_dir().join(format!(
+            "dacity-chain-persist-test-{}.db",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&db_path);
+
+        let genesis = GenesisConfig::default_dev(999001, "Dacity Chain", "DCTY");
+        let proposer = genesis.accounts[0].address;
+        let cfg = SnowmanConfig {
+            k: 3,
+            alpha: 2,
+            beta: 4,
+        };
+        let sk = SigningKey::from_slice(
+            &hex::decode("ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80")
+                .unwrap(),
+        )
+        .unwrap();
+        let recipient: Address = "0x000000000000000000000000000000000000bEEF".parse().unwrap();
+        let faucet_amt = U256::from(2_000_000_000_000_000_000u128);
+        let transfer_amt = U256::from(3_000_000_000_000_000_000u128);
+
+        let (blk1_hash, tx1_hash) = {
+            let store = ChainStore::open(&db_path).unwrap();
+            let engine =
+                ChainEngine::new_with_store(genesis.clone(), proposer, cfg.clone(), vec![], Some(store))
+                    .unwrap();
+            engine.faucet_credit(recipient, faucet_amt);
+            let tx = SignedTransaction::sign_eip155(
+                &sk,
+                999001,
+                0,
+                1_000_000_000,
+                21_000,
+                Some(recipient),
+                transfer_amt,
+                Bytes::new(),
+            )
+            .unwrap();
+            let (blk, receipt) = engine.submit_signed_tx(tx).unwrap();
+            assert_eq!(engine.get_balance(recipient), faucet_amt + transfer_amt);
+            (blk.hash, receipt.transaction_hash)
+        };
+
+        // Re-open fresh ChainEngine pointing at the same SQLite database
+        let store2 = ChainStore::open(&db_path).unwrap();
+        let engine2 =
+            ChainEngine::new_with_store(genesis, proposer, cfg, vec![], Some(store2)).unwrap();
+
+        assert_eq!(engine2.block_number(), 1);
+        assert_eq!(engine2.latest_block().hash, blk1_hash);
+        assert_eq!(engine2.get_balance(recipient), faucet_amt + transfer_amt);
+        assert_eq!(engine2.get_nonce(proposer), 1);
+        assert!(engine2.get_receipt(&tx1_hash).is_some());
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
     }
 }

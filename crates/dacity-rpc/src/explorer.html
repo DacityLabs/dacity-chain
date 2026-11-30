@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Dacity Chain — Live Layer 1 Block Explorer</title>
+<style>
+  :root {
+    --bg: #07050c;
+    --bg-elev: #10091b;
+    --bg-card: #140c22;
+    --bg-hover: #1c1130;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-accent: rgba(243, 15, 151, 0.36);
+    --pink: #f30f97;
+    --pink-soft: #ff7ac8;
+    --green: #4ade80;
+    --cyan: #38bdf8;
+    --amber: #fbbf24;
+    --red: #f87171;
+    --text: #f7f4fc;
+    --muted: #a397ba;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background:
+      radial-gradient(circle at 86% 4%, rgba(243, 15, 151, 0.14), transparent 36%),
+      radial-gradient(circle at 12% 18%, rgba(124, 58, 237, 0.12), transparent 38%),
+      var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    min-height: 100vh;
+    line-height: 1.5;
+  }
+  a { color: var(--pink-soft); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 20px 24px 56px; }
+
+  /* Header */
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 16px; padding-bottom: 20px; border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .logo-box {
+    width: 44px; height: 44px; border-radius: 12px;
+    background: linear-gradient(145deg, #1b092b, #0c0615);
+    border: 1px solid var(--border-accent);
+    box-shadow: 0 0 24px rgba(243, 15, 151, 0.25);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .brand h1 { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }
+  .brand-sub { font-size: 12px; color: var(--muted); font-family: var(--mono); display: flex; align-items: center; gap: 8px; }
+  .pulse {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--green); box-shadow: 0 0 10px var(--green);
+  }
+  .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .search-form { display: flex; gap: 8px; flex: 1; min-width: 280px; max-width: 480px; }
+  input, select {
+    background: var(--bg-elev); color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px 14px; font-size: 13px; font-family: var(--mono);
+    outline: none; width: 100%;
+  }
+  input:focus { border-color: var(--pink); box-shadow: 0 0 0 2px rgba(243, 15, 151, 0.18); }
+  button {
+    cursor: pointer; border: 1px solid var(--border); background: var(--bg-card);
+    color: var(--text); padding: 10px 16px; border-radius: 10px; font-size: 13px;
+    font-weight: 600; transition: all 0.15s ease; white-space: nowrap;
+  }
+  button:hover { background: var(--bg-hover); border-color: var(--border-accent); }
+  button.primary {
+    background: linear-gradient(135deg, #f30f97, #c90a7c);
+    border-color: transparent; color: #fff;
+    box-shadow: 0 4px 18px rgba(243, 15, 151, 0.32);
+  }
+  button.primary:hover { filter: brightness(1.08); }
+
+  /* KPI Grid */
+  .kpis {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 14px; margin: 22px 0;
+  }
+  .kpi {
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 16px 18px;
+  }
+  .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); font-weight: 700; }
+  .kpi-val { font-size: 24px; font-weight: 800; font-family: var(--mono); margin-top: 6px; }
+  .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Tabs */
+  .tabs { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
+  .tab {
+    padding: 9px 16px; border-radius: 10px; font-size: 13px; font-weight: 600;
+    background: var(--bg-elev); border: 1px solid var(--border); color: var(--muted); cursor: pointer;
+  }
+  .tab.active { background: rgba(243, 15, 151, 0.14); border-color: var(--border-accent); color: var(--pink-soft); }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  /* Cards & Tables */
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 18px; }
+  .card {
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 16px;
+    overflow: hidden;
+  }
+  .card-head {
+    padding: 15px 20px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .card-head h2 { font-size: 15px; font-weight: 700; }
+  .card-body { padding: 0; }
+  .card-pad { padding: 20px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th {
+    text-align: left; padding: 11px 16px; font-size: 11px; text-transform: uppercase;
+    letter-spacing: 0.08em; color: var(--muted); border-bottom: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.015);
+  }
+  td { padding: 12px 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.045); vertical-align: middle; }
+  tr:last-child td { border-bottom: none; }
+  tr.clickable { cursor: pointer; }
+  tr.clickable:hover td { background: var(--bg-hover); }
+  .mono { font-family: var(--mono); }
+  .hash { font-family: var(--mono); color: var(--pink-soft); cursor: pointer; }
+  .hash:hover { text-decoration: underline; }
+  .pill {
+    display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px;
+    font-weight: 700; font-family: var(--mono);
+  }
+  .pill-ok { background: rgba(74, 222, 128, 0.14); color: var(--green); border: 1px solid rgba(74, 222, 128, 0.3); }
+  .pill-err { background: rgba(248, 113, 113, 0.14); color: var(--red); border: 1px solid rgba(248, 113, 113, 0.3); }
+  .pill-pink { background: rgba(243, 15, 151, 0.14); color: var(--pink-soft); border: 1px solid var(--border-accent); }
+  .pill-cyan { background: rgba(56, 189, 248, 0.14); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.3); }
+  .empty { padding: 28px; text-align: center; color: var(--muted); font-size: 13px; }
+
+  /* Inspector drawer */
+  .inspector {
+    margin-bottom: 20px; background: var(--bg-card); border: 1px solid var(--border-accent);
+    border-radius: 16px; overflow: hidden; display: none;
+  }
+  .inspector.open { display: block; }
+  .kv-grid { display: grid; grid-template-columns: 180px 1fr; gap: 10px 16px; font-size: 13px; }
+  .kv-key { color: var(--muted); font-weight: 600; }
+  .kv-val { font-family: var(--mono); word-break: break-all; }
+  .log-box {
+    margin-top: 10px; padding: 12px 14px; border-radius: 10px;
+    background: var(--bg-elev); border: 1px solid var(--border); font-family: var(--mono); font-size: 12px;
+  }
+  .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+  .toast {
+    position: fixed; right: 20px; bottom: 20px; padding: 12px 18px; border-radius: 12px;
+    background: #1a0d2d; border: 1px solid var(--border-accent); color: var(--text);
+    font-size: 13px; font-family: var(--mono); box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+    display: none; z-index: 99;
+  }
+  .toast.show { display: block; }
+  @media (max-width: 720px) {
+    .grid-2 { grid-template-columns: 1fr; }
+    .kv-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="logo-box">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="30" height="30">
+          <defs><clipPath id="c"><rect x="0" y="0" width="100" height="79.5"/></clipPath></defs>
+          <g clip-path="url(#c)" fill="none" stroke="#F30F97" stroke-width="5.6" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="10">
+            <path d="M 15.5 81.0 L 50.0 23.0 L 84.5 81.0"/>
+            <path d="M 51.4 45.2 L 72.8 81.0"/>
+            <path d="M 56.6 34.4 L 42.4 58.2 C 38.6 64.6 44.8 70.6 52.8 66.8 L 62.6 62.4"/>
+            <path d="M 33.4 51.0 C 28.4 61.8 34.2 76.2 48.0 76.2 C 53.4 76.2 58.6 73.6 66.0 69.2"/>
+            <path d="M 34.6 70.8 L 29.0 81.0"/>
+          </g>
+        </svg>
+      </div>
+      <div>
+        <h1 id="chainTitle">Dacity Chain Explorer</h1>
+        <div class="brand-sub">
+          <span class="pulse"></span>
+          <span id="chainMeta">Chain ID 999001 · Snowman Fast Finality</span>
+        </div>
+      </div>
+    </div>
+
+    <form class="search-form" id="searchForm">
+      <input id="searchInput" placeholder="Search block #, tx hash (0x...), or address (0x...)" />
+      <button type="submit" class="primary">Inspect</button>
+    </form>
+
+    <div class="header-actions">
+      <button id="metamaskBtn" type="button">+ Add to MetaMask</button>
+      <button id="refreshBtn" type="button">Refresh</button>
+    </div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi">
+      <div class="kpi-label">Latest Block</div>
+      <div class="kpi-val" id="kpiHeight">#0</div>
+      <div class="kpi-sub" id="kpiFinalized">Snowman Finalized: #0</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Transactions</div>
+      <div class="kpi-val" id="kpiTxs">0</div>
+      <div class="kpi-sub" id="kpiGasPrice">Base Fee: 1 gwei</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Snowman Consensus</div>
+      <div class="kpi-val" id="kpiSnowman">k=3 α=2 β=4</div>
+      <div class="kpi-sub" id="kpiValidators">3 active validators</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Storage Engine</div>
+      <div class="kpi-val" style="font-size:17px; padding-top:4px;" id="kpiStorage">SQLite WAL</div>
+      <div class="kpi-sub" id="kpiStoragePath">Persistent ledger</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Cross-Chain Target</div>
+      <div class="kpi-val" style="font-size:17px; padding-top:4px;" id="kpiBridgeTarget">ETH Sepolia</div>
+      <div class="kpi-sub" id="kpiBridgeSub">Chain ID 11155111</div>
+    </div>
+  </section>
+
+  <!-- Detail Inspector -->
+  <section class="inspector" id="inspector">
+    <div class="card-head">
+      <h2 id="inspectorTitle">Inspector</h2>
+      <button type="button" onclick="closeInspector()">Close</button>
+    </div>
+    <div class="card-pad" id="inspectorBody"></div>
+  </section>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="activity">Blocks &amp; Transactions</button>
+    <button class="tab" data-tab="bridge">Cross-Chain ETH / Sepolia Bridge</button>
+    <button class="tab" data-tab="faucet">Testnet Faucet</button>
+    <button class="tab" data-tab="validators">Validators &amp; Consensus</button>
+  </nav>
+
+  <!-- Tab 1: Live Blocks & Txs -->
+  <div class="tab-panel active" id="tab-activity">
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>Latest Blocks</h2>
+          <span class="pill pill-ok">Auto-refresh 3s</span>
+        </div>
+        <div class="card-body">
+          <table>
+            <thead><tr><th>Block</th><th>Hash</th><th>Txs</th><th>Gas Used</th><th>Status</th></tr></thead>
+            <tbody id="blocksTbody"><tr><td colspan="5" class="empty">Loading blocks...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Latest Transactions</h2>
+          <span class="pill pill-pink">EVM + revm</span>
+        </div>
+        <div class="card-body">
+          <table>
+            <thead><tr><th>Tx Hash</th><th>From → To</th><th>Value</th><th>Status</th></tr></thead>
+            <tbody id="txsTbody"><tr><td colspan="4" class="empty">No transactions yet</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab 2: Cross-Chain ETH / Sepolia Bridge -->
+  <div class="tab-panel" id="tab-bridge">
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>Canonical ETH ↔ Dacity Bridge Deployment</h2>
+          <span class="pill pill-cyan" id="sepoliaBadge">Sepolia 11155111</span>
+        </div>
+        <div class="card-pad" id="bridgeContractsBox">
+          <div class="empty">Loading bridge metadata...</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Live 1:1 Solvency &amp; Zero-Cost Testnet Flow</h2>
+          <span class="pill pill-ok">1:1 Backed</span>
+        </div>
+        <div class="card-pad">
+          <div class="kv-grid" id="solvencyGrid">
+            <div class="kv-key">Bridge Model</div>
+            <div class="kv-val">Threshold ECDSA Lock/Mint &amp; Burn/Unlock</div>
+            <div class="kv-key">One-Click Cashout</div>
+            <div class="kv-val">DacityAMM.swapNativeAndBridgeToETH() → Native ETH</div>
+            <div class="kv-key">Sepolia Vault ETH</div>
+            <div class="kv-val" id="liveVaultEth">— (configure --eth-vault &amp; --sepolia-rpc)</div>
+            <div class="kv-key">Dacity wETH Supply</div>
+            <div class="kv-val" id="liveWethSupply">— (configure --dacity-weth)</div>
+            <div class="kv-key">Deploy to Sepolia</div>
+            <div class="kv-val">cd contracts &amp;&amp; npm run deploy:sepolia</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab 3: Faucet -->
+  <div class="tab-panel" id="tab-faucet">
+    <div class="card" style="max-width: 680px;">
+      <div class="card-head">
+        <h2>Dacity Chain Testnet Faucet</h2>
+        <span class="pill pill-pink">Free Testnet DCTY</span>
+      </div>
+      <div class="card-pad">
+        <p style="color:var(--muted); font-size:13px;">
+          Instantly mint native testnet <strong id="faucetSym">DCTY</strong> to any EVM address via <code>dacity_faucet</code>. Credits are persisted in SQLite WAL when <code>--data-dir</code> is enabled.
+        </p>
+        <div class="form-row">
+          <input id="faucetAddr" placeholder="0x recipient address (e.g. 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266)" style="flex:2; min-width:260px;" />
+          <select id="faucetAmt" style="flex:1; min-width:130px;">
+            <option value="10">10 DCTY</option>
+            <option value="100" selected>100 DCTY</option>
+            <option value="1000">1,000 DCTY</option>
+            <option value="10000">10,000 DCTY</option>
+          </select>
+          <button type="button" class="primary" id="faucetBtn">Mint DCTY</button>
+        </div>
+        <div id="faucetResult" style="margin-top:14px; font-family:var(--mono); font-size:13px; color:var(--green);"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab 4: Validators -->
+  <div class="tab-panel" id="tab-validators">
+    <div class="card">
+      <div class="card-head">
+        <h2>Active Snowman Validator Set</h2>
+        <span class="pill pill-ok" id="valCountPill">0 Validators</span>
+      </div>
+      <div class="card-body">
+        <table>
+          <thead><tr><th>Validator ID</th><th>Operator Address</th><th>Stake Weight</th><th>P2P Endpoint</th></tr></thead>
+          <tbody id="validatorsTbody"><tr><td colspan="4" class="empty">Loading validators...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let OVERVIEW = null;
+
+function shortHex(h, n = 6) {
+  if (!h || h.length <= n * 2 + 4) return h || '—';
+  return h.slice(0, n + 2) + '…' + h.slice(-n);
+}
+
+function formatWei(weiDecOrHex, symbol = 'DCTY') {
+  try {
+    const val = BigInt(weiDecOrHex || '0');
+    const whole = val / 1000000000000000000n;
+    const rem = (val % 1000000000000000000n).toString().padStart(18, '0').slice(0, 6).replace(/0+$/, '');
+    return rem ? `${whole}.${rem} ${symbol}` : `${whole} ${symbol}`;
+  } catch {
+    return `${weiDecOrHex} wei`;
+  }
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+function closeInspector() {
+  document.getElementById('inspector').classList.remove('open');
+}
+
+function openInspector(title, html) {
+  document.getElementById('inspectorTitle').textContent = title;
+  document.getElementById('inspectorBody').innerHTML = html;
+  document.getElementById('inspector').classList.add('open');
+  document.getElementById('inspector').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+async function rpcCall(url, method, params = []) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+  });
+  const j = await res.json();
+  if (j.error) throw new Error(j.error.message);
+  return j.result;
+}
+
+async function loadOverview() {
+  const res = await fetch('/api/overview');
+  OVERVIEW = await res.json();
+  const sym = OVERVIEW.symbol || 'DCTY';
+
+  document.getElementById('chainTitle').textContent = `${OVERVIEW.chainName} Explorer`;
+  document.getElementById('chainMeta').textContent = `Chain ID ${OVERVIEW.chainId} · Snowman Fast Finality`;
+  document.getElementById('kpiHeight').textContent = `#${OVERVIEW.blockNumber}`;
+  document.getElementById('kpiFinalized').textContent = `Snowman Finalized: #${OVERVIEW.consensus.finalized_height}`;
+  document.getElementById('kpiTxs').textContent = String(OVERVIEW.totalTransactions);
+  document.getElementById('kpiGasPrice').textContent = `Base Fee: ${(OVERVIEW.baseFeePerGas / 1e9).toFixed(2)} gwei`;
+  document.getElementById('kpiSnowman').textContent = `k=${OVERVIEW.consensus.k} α=${OVERVIEW.consensus.alpha} β=${OVERVIEW.consensus.beta}`;
+  document.getElementById('kpiValidators').textContent = `${OVERVIEW.validators.length} active validators`;
+  document.getElementById('faucetSym').textContent = sym;
+
+  const isSqlite = OVERVIEW.storageBackend.startsWith('sqlite');
+  document.getElementById('kpiStorage').textContent = isSqlite ? 'SQLite WAL' : 'In-Memory';
+  document.getElementById('kpiStoragePath').textContent = OVERVIEW.storageBackend;
+
+  const b = OVERVIEW.bridge || {};
+  document.getElementById('kpiBridgeTarget').textContent = b.ethChainId === 11155111 ? 'ETH Sepolia' : `ETH Chain #${b.ethChainId || 11155111}`;
+  document.getElementById('kpiBridgeSub').textContent = b.ethVault ? `Vault ${shortHex(b.ethVault, 5)}` : 'Ready for Sepolia deploy';
+  document.getElementById('sepoliaBadge').textContent = `ETH Chain ${b.ethChainId || 11155111}`;
+
+  // Validators table
+  document.getElementById('valCountPill').textContent = `${OVERVIEW.validators.length} Validators`;
+  document.getElementById('validatorsTbody').innerHTML = OVERVIEW.validators.map(v => `
+    <tr>
+      <td class="mono">${v.id}</td>
+      <td><span class="hash" onclick="inspectAddress('${v.address}')">${v.address}</span></td>
+      <td class="mono">${v.stake}</td>
+      <td class="mono" style="color:var(--muted)">${v.p2p_url || 'local'}</td>
+    </tr>
+  `).join('') || '<tr><td colspan="4" class="empty">No validators configured</td></tr>';
+
+  // Bridge contracts box
+  const scanBase = (b.ethChainId === 11155111) ? 'https://sepolia.etherscan.io/address/' : null;
+  const ethVaultHtml = b.ethVault
+    ? (scanBase ? `<a href="${scanBase}${b.ethVault}" target="_blank" rel="noreferrer">${b.ethVault} ↗</a>` : b.ethVault)
+    : '<span style="color:var(--muted)">Not configured (run npm run deploy:sepolia)</span>';
+  const addrLink = (addr) => addr
+    ? `<span class="hash" onclick="inspectAddress('${addr}')">${addr}</span>`
+    : '<span style="color:var(--muted)">Not configured</span>';
+
+  document.getElementById('bridgeContractsBox').innerHTML = `
+    <div class="kv-grid">
+      <div class="kv-key">Ethereum RPC</div><div class="kv-val">${b.ethRpcUrl || 'https://ethereum-sepolia-rpc.publicnode.com'}</div>
+      <div class="kv-key">EthereumBridgeVault</div><div class="kv-val">${ethVaultHtml}</div>
+      <div class="kv-key">DacityBridge</div><div class="kv-val">${addrLink(b.dacityBridge)}</div>
+      <div class="kv-key">WrappedETH (wETH)</div><div class="kv-val">${addrLink(b.dacityWeth)}</div>
+      <div class="kv-key">DacityAMM (DCTY/wETH)</div><div class="kv-val">${addrLink(b.dacityAmm)}</div>
+      <div class="kv-key">ValidatorStaking</div><div class="kv-val">${addrLink(b.validatorStaking)}</div>
+    </div>
+  `;
+
+  // Query live wETH supply & Sepolia Vault ETH if configured
+  if (b.dacityWeth) {
+    try {
+      const supplyHex = await rpcCall('/', 'eth_call', [{ to: b.dacityWeth, data: '0x18160ddd' }, 'latest']);
+      document.getElementById('liveWethSupply').textContent = formatWei(supplyHex, 'wETH');
+    } catch {}
+  }
+  if (b.ethVault && b.ethRpcUrl) {
+    try {
+      const balHex = await rpcCall(b.ethRpcUrl, 'eth_getBalance', [b.ethVault, 'latest']);
+      document.getElementById('liveVaultEth').textContent = formatWei(balHex, 'ETH');
+    } catch {}
+  }
+}
+
+async function loadActivity() {
+  const [bRes, tRes] = await Promise.all([fetch('/api/blocks?limit=15'), fetch('/api/txs?limit=15')]);
+  const blocks = await bRes.json();
+  const txs = await tRes.json();
+  const sym = (OVERVIEW && OVERVIEW.symbol) || 'DCTY';
+
+  document.getElementById('blocksTbody').innerHTML = blocks.map(b => `
+    <tr class="clickable" onclick="inspectBlock('${b.number}')">
+      <td class="mono"><strong>#${b.number}</strong></td>
+      <td class="hash">${shortHex(b.hash, 6)}</td>
+      <td class="mono">${b.txCount}</td>
+      <td class="mono">${Number(b.gasUsed).toLocaleString()}</td>
+      <td><span class="pill pill-ok">${b.finalized ? 'Finalized' : 'Pending'}</span></td>
+    </tr>
+  `).join('') || '<tr><td colspan="5" class="empty">No blocks</td></tr>';
+
+  document.getElementById('txsTbody').innerHTML = txs.map(t => `
+    <tr class="clickable" onclick="inspectTx('${t.hash}')">
+      <td class="hash">${shortHex(t.hash, 6)}</td>
+      <td class="mono">${shortHex(t.from, 4)} → ${t.to ? shortHex(t.to, 4) : '<span class="pill pill-cyan">CREATE</span>'}</td>
+      <td class="mono">${formatWei(t.valueWei, sym)}</td>
+      <td><span class="pill ${t.status === 1 ? 'pill-ok' : 'pill-err'}">${t.status === 1 ? 'OK' : 'REVERT'}</span></td>
+    </tr>
+  `).join('') || '<tr><td colspan="4" class="empty">No transactions yet</td></tr>';
+}
+
+async function inspectBlock(id) {
+  const res = await fetch(`/api/blocks/${encodeURIComponent(id)}`);
+  if (!res.ok) return showToast(`Block ${id} not found`);
+  const b = await res.json();
+  const txsHtml = (b.transactions || []).map(t =>
+    `<div class="log-box"><span class="hash" onclick="inspectTx('${t.hash}')">${t.hash}</span> · ${shortHex(t.from, 5)} → ${t.to ? shortHex(t.to, 5) : 'Contract Create'} · ${formatWei(t.valueWei, OVERVIEW?.symbol || 'DCTY')}</div>`
+  ).join('') || '<div style="color:var(--muted); margin-top:8px;">No transactions in this block.</div>';
+
+  openInspector(`Block #${b.number}`, `
+    <div class="kv-grid">
+      <div class="kv-key">Block Hash</div><div class="kv-val">${b.hash}</div>
+      <div class="kv-key">Parent Hash</div><div class="kv-val">${b.parentHash}</div>
+      <div class="kv-key">State Root</div><div class="kv-val">${b.stateRoot}</div>
+      <div class="kv-key">Proposer</div><div class="kv-val"><span class="hash" onclick="inspectAddress('${b.proposer}')">${b.proposer}</span></div>
+      <div class="kv-key">Timestamp</div><div class="kv-val">${new Date(b.timestamp * 1000).toISOString()}</div>
+      <div class="kv-key">Gas Used / Limit</div><div class="kv-val">${Number(b.gasUsed).toLocaleString()} / ${Number(b.gasLimit).toLocaleString()}</div>
+      <div class="kv-key">Consensus</div><div class="kv-val"><span class="pill pill-ok">Snowman Finalized</span></div>
+    </div>
+    <h3 style="margin-top:16px; font-size:13px; color:var(--muted);">TRANSACTIONS (${b.transactions.length})</h3>
+    ${txsHtml}
+  `);
+}
+
+async function inspectTx(hash) {
+  const res = await fetch(`/api/tx/${encodeURIComponent(hash)}`);
+  if (!res.ok) return showToast(`Transaction not found`);
+  const t = await res.json();
+  const sym = OVERVIEW?.symbol || 'DCTY';
+  const logsHtml = (t.logs || []).map(l => `
+    <div class="log-box">
+      <div><strong>${l.eventName || 'Event Log'}</strong> @ <span class="hash" onclick="inspectAddress('${l.address}')">${l.address}</span></div>
+      <div style="color:var(--muted); margin-top:4px;">Topics: ${l.topics.map(tp => shortHex(tp, 8)).join(', ')}</div>
+      <div style="color:var(--muted);">Data: ${l.data}</div>
+    </div>
+  `).join('') || '<div style="color:var(--muted); margin-top:8px;">No event logs emitted.</div>';
+
+  openInspector(`Transaction ${shortHex(t.hash, 8)}`, `
+    <div class="kv-grid">
+      <div class="kv-key">Tx Hash</div><div class="kv-val">${t.hash}</div>
+      <div class="kv-key">Block</div><div class="kv-val"><span class="hash" onclick="inspectBlock('${t.blockNumber}')">#${t.blockNumber}</span></div>
+      <div class="kv-key">Status</div><div class="kv-val"><span class="pill ${t.status === 1 ? 'pill-ok' : 'pill-err'}">${t.status === 1 ? 'Success' : 'Reverted'}</span></div>
+      <div class="kv-key">From</div><div class="kv-val"><span class="hash" onclick="inspectAddress('${t.from}')">${t.from}</span></div>
+      <div class="kv-key">To</div><div class="kv-val">${t.to ? `<span class="hash" onclick="inspectAddress('${t.to}')">${t.to}</span>` : (t.contractAddress ? `Created <span class="hash" onclick="inspectAddress('${t.contractAddress}')">${t.contractAddress}</span>` : '—')}</div>
+      <div class="kv-key">Value</div><div class="kv-val">${formatWei(t.valueWei, sym)}</div>
+      <div class="kv-key">Gas Used</div><div class="kv-val">${Number(t.gasUsed).toLocaleString()}</div>
+      <div class="kv-key">Nonce / Type</div><div class="kv-val">${t.nonce} (type ${t.txType})</div>
+    </div>
+    <h3 style="margin-top:16px; font-size:13px; color:var(--muted);">EVENT LOGS (${(t.logs || []).length})</h3>
+    ${logsHtml}
+  `);
+}
+
+async function inspectAddress(addr) {
+  const res = await fetch(`/api/address/${encodeURIComponent(addr)}`);
+  if (!res.ok) return showToast(`Invalid address`);
+  const a = await res.json();
+  const sym = OVERVIEW?.symbol || 'DCTY';
+  const txsHtml = (a.recentTransactions || []).map(t =>
+    `<div class="log-box"><span class="hash" onclick="inspectTx('${t.hash}')">${shortHex(t.hash, 8)}</span> · Block #${t.blockNumber} · ${formatWei(t.valueWei, sym)} · <span class="pill ${t.status === 1 ? 'pill-ok' : 'pill-err'}">${t.status === 1 ? 'OK' : 'REVERT'}</span></div>`
+  ).join('') || '<div style="color:var(--muted); margin-top:8px;">No transactions found for this address.</div>';
+
+  openInspector(`${a.isContract ? 'Contract' : 'Account'} ${shortHex(a.address, 8)}`, `
+    <div class="kv-grid">
+      <div class="kv-key">Address</div><div class="kv-val">${a.address}</div>
+      <div class="kv-key">Type</div><div class="kv-val"><span class="pill ${a.isContract ? 'pill-cyan' : 'pill-pink'}">${a.isContract ? `Smart Contract (${a.codeSize} bytes)` : 'EOA Wallet'}</span></div>
+      <div class="kv-key">Native Balance</div><div class="kv-val"><strong>${formatWei(a.balanceWei, sym)}</strong></div>
+      <div class="kv-key">Nonce</div><div class="kv-val">${a.nonce}</div>
+    </div>
+    <h3 style="margin-top:16px; font-size:13px; color:var(--muted);">RECENT TRANSACTIONS (${(a.recentTransactions || []).length})</h3>
+    ${txsHtml}
+  `);
+}
+
+document.querySelectorAll('.tab').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+  });
+});
+
+document.getElementById('searchForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const q = document.getElementById('searchInput').value.trim();
+  if (!q) return;
+  if (/^\d+$/.test(q)) return inspectBlock(q);
+  if (/^0x[0-9a-fA-F]{40}$/.test(q)) return inspectAddress(q);
+  if (/^0x[0-9a-fA-F]{64}$/.test(q)) {
+    const r = await fetch(`/api/tx/${q}`);
+    if (r.ok) return inspectTx(q);
+    return inspectBlock(q);
+  }
+  showToast('Enter a block number, 0x address, or 0x hash');
+});
+
+document.getElementById('faucetBtn').addEventListener('click', async () => {
+  const addr = document.getElementById('faucetAddr').value.trim();
+  const amt = BigInt(document.getElementById('faucetAmt').value) * 1000000000000000000n;
+  if (!/^0x[0-9a-fA-F]{40}$/.test(addr)) return showToast('Enter a valid 0x EVM address');
+  try {
+    const out = await rpcCall('/', 'dacity_faucet', [addr, '0x' + amt.toString(16)]);
+    document.getElementById('faucetResult').textContent = `Minted! New balance for ${out.address}: ${formatWei(out.balance, OVERVIEW?.symbol || 'DCTY')}`;
+    showToast('Testnet DCTY minted!');
+  } catch (err) {
+    showToast('Faucet error: ' + err.message);
+  }
+});
+
+document.getElementById('metamaskBtn').addEventListener('click', async () => {
+  if (!window.ethereum || !OVERVIEW) return showToast('MetaMask not detected — add RPC: ' + window.location.origin);
+  try {
+    await window.ethereum.request({
+      method: 'wallet_addEthereumChain',
+      params: [{
+        chainId: '0x' + OVERVIEW.chainId.toString(16),
+        chainName: OVERVIEW.chainName,
+        nativeCurrency: { name: OVERVIEW.symbol, symbol: OVERVIEW.symbol, decimals: 18 },
+        rpcUrls: [window.location.origin],
+        blockExplorerUrls: [window.location.origin]
+      }]
+    });
+    showToast('Dacity Chain added to MetaMask!');
+  } catch (e) {
+    showToast(e.message);
+  }
+});
+
+document.getElementById('refreshBtn').addEventListener('click', () => { loadOverview(); loadActivity(); });
+
+async function boot() {
+  await loadOverview();
+  await loadActivity();
+  setInterval(() => { loadOverview(); loadActivity(); }, 3000);
+}
+boot();
+</script>
+</body>
+</html>

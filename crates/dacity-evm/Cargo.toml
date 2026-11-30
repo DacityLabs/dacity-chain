@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 dacity-primitives = { path = "../dacity-primitives" }
 dacity-consensus = { path = "../dacity-consensus" }
+dacity-storage = { path = "../dacity-storage" }
 revm = { workspace = true }
 hex = { workspace = true }
 serde = { workspace = true }

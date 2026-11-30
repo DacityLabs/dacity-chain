@@ -3,15 +3,20 @@ use dacity_consensus::{SnowmanConfig, ValidatorInfo};
 use dacity_evm::ChainEngine;
 use dacity_p2p::{serve_p2p, P2pState};
 use dacity_primitives::GenesisConfig;
-use dacity_rpc::{serve_rpc, RpcState};
+use dacity_rpc::{serve_rpc, BridgeExplorerMetadata, RpcState};
+use dacity_storage::ChainStore;
 use revm::primitives::Address;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tracing::info;
 
 #[derive(Parser, Debug)]
-#[command(name = "dacity-node", about = "Dacity Chain Layer 1 Validator & EVM RPC Node")]
+#[command(
+    name = "dacity-node",
+    about = "Dacity Chain Layer 1 Validator, EVM RPC Node & Embedded Block Explorer"
+)]
 struct Args {
     /// Numeric EIP-155 Chain ID (default: 999001 for Dacity Chain)
     #[arg(long, env = "DACITY_CHAIN_ID", default_value_t = 999001)]
@@ -37,7 +42,11 @@ struct Args {
     )]
     proposer: String,
 
-    /// JSON-RPC bind address
+    /// Optional persistent storage directory (stores SQLite WAL database at <data-dir>/chain.db)
+    #[arg(long, env = "DACITY_DATA_DIR")]
+    data_dir: Option<PathBuf>,
+
+    /// JSON-RPC & embedded Block Explorer bind address
     #[arg(long, env = "DACITY_RPC_ADDR", default_value = "127.0.0.1:9650")]
     rpc_addr: SocketAddr,
 
@@ -60,6 +69,97 @@ struct Args {
     /// Snowman consensus consecutive confidence threshold beta
     #[arg(long, default_value_t = 4)]
     snowman_beta: u32,
+
+    /// Optional JSON deployment manifest (e.g. contracts/deployments/sepolia.json) to display in Block Explorer
+    #[arg(long, env = "DACITY_DEPLOYMENT_MANIFEST")]
+    deployment_manifest: Option<PathBuf>,
+
+    /// Optional external Ethereum chain ID surfaced in Explorer (default: 11155111 Sepolia)
+    #[arg(long, env = "ETH_CHAIN_ID")]
+    eth_chain_id: Option<u64>,
+
+    /// Optional external Ethereum RPC URL surfaced in Explorer
+    #[arg(long, env = "SEPOLIA_RPC_URL")]
+    eth_rpc_url: Option<String>,
+
+    /// Optional EthereumBridgeVault contract address surfaced in Explorer
+    #[arg(long, env = "ETH_VAULT_ADDR")]
+    eth_vault: Option<String>,
+
+    /// Optional DacityBridge contract address surfaced in Explorer
+    #[arg(long, env = "DACITY_BRIDGE_ADDR")]
+    dacity_bridge: Option<String>,
+
+    /// Optional WrappedETH contract address surfaced in Explorer
+    #[arg(long, env = "DACITY_WETH_ADDR")]
+    dacity_weth: Option<String>,
+
+    /// Optional DacityAMM contract address surfaced in Explorer
+    #[arg(long, env = "DACITY_AMM_ADDR")]
+    dacity_amm: Option<String>,
+
+    /// Optional ValidatorStaking contract address surfaced in Explorer
+    #[arg(long, env = "DACITY_STAKING_ADDR")]
+    validator_staking: Option<String>,
+}
+
+fn load_bridge_metadata(args: &Args) -> BridgeExplorerMetadata {
+    let mut meta = BridgeExplorerMetadata {
+        eth_chain_id: Some(11155111),
+        eth_rpc_url: Some("https://ethereum-sepolia-rpc.publicnode.com".to_string()),
+        ..Default::default()
+    };
+
+    if let Some(ref path) = args.deployment_manifest {
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(cid) = val.get("ethChainId").and_then(|v| v.as_u64()) {
+                    meta.eth_chain_id = Some(cid);
+                }
+                if let Some(s) = val.get("ethRpcUrl").and_then(|v| v.as_str()) {
+                    meta.eth_rpc_url = Some(s.to_string());
+                }
+                if let Some(s) = val.get("ethVault").and_then(|v| v.as_str()) {
+                    meta.eth_vault = Some(s.to_string());
+                }
+                if let Some(s) = val.get("dacityBridge").and_then(|v| v.as_str()) {
+                    meta.dacity_bridge = Some(s.to_string());
+                }
+                if let Some(s) = val.get("dacityWeth").and_then(|v| v.as_str()) {
+                    meta.dacity_weth = Some(s.to_string());
+                }
+                if let Some(s) = val.get("dacityAmm").and_then(|v| v.as_str()) {
+                    meta.dacity_amm = Some(s.to_string());
+                }
+                if let Some(s) = val.get("validatorStaking").and_then(|v| v.as_str()) {
+                    meta.validator_staking = Some(s.to_string());
+                }
+            }
+        }
+    }
+
+    if let Some(cid) = args.eth_chain_id {
+        meta.eth_chain_id = Some(cid);
+    }
+    if let Some(ref s) = args.eth_rpc_url {
+        meta.eth_rpc_url = Some(s.clone());
+    }
+    if let Some(ref s) = args.eth_vault {
+        meta.eth_vault = Some(s.clone());
+    }
+    if let Some(ref s) = args.dacity_bridge {
+        meta.dacity_bridge = Some(s.clone());
+    }
+    if let Some(ref s) = args.dacity_weth {
+        meta.dacity_weth = Some(s.clone());
+    }
+    if let Some(ref s) = args.dacity_amm {
+        meta.dacity_amm = Some(s.clone());
+    }
+    if let Some(ref s) = args.validator_staking {
+        meta.validator_staking = Some(s.clone());
+    }
+    meta
 }
 
 #[tokio::main]
@@ -80,7 +180,11 @@ async fn main() -> anyhow::Result<()> {
         .filter(|s| !s.is_empty())
         .collect();
 
-    let genesis = GenesisConfig::default_dev(args.chain_id, args.chain_name.clone(), args.symbol.clone());
+    let genesis = GenesisConfig::default_dev(
+        args.chain_id,
+        args.chain_name.clone(),
+        args.symbol.clone(),
+    );
 
     let validators = vec![
         ValidatorInfo {
@@ -109,18 +213,36 @@ async fn main() -> anyhow::Result<()> {
         beta: args.snowman_beta,
     };
 
-    let engine = ChainEngine::new(genesis, proposer, snowman_cfg, validators)?;
+    let store = match &args.data_dir {
+        Some(dir) => {
+            let db_path = dir.join("chain.db");
+            let st = ChainStore::open(&db_path)?;
+            Some(st)
+        }
+        None => None,
+    };
+
+    let engine = ChainEngine::new_with_store(genesis, proposer, snowman_cfg, validators, store)?;
     let (block_tx, mut block_rx) = mpsc::unbounded_channel();
 
     let p2p_state = P2pState::new(args.validator_id.clone(), engine.clone(), peers.clone());
     let rpc_state = RpcState {
         engine: engine.clone(),
         block_tx: Some(Arc::new(block_tx)),
+        bridge_meta: load_bridge_metadata(&args),
     };
 
     info!(
-        "Starting {} (chainId={}, symbol={}, validator={}, rpc={}, p2p={}, peers={:?})",
-        args.chain_name, args.chain_id, args.symbol, args.validator_id, args.rpc_addr, args.p2p_addr, peers
+        "Starting {} (chainId={}, symbol={}, validator={}, height={}, storage={}, rpc=http://{}, p2p={}, peers={:?})",
+        args.chain_name,
+        args.chain_id,
+        args.symbol,
+        args.validator_id,
+        engine.block_number(),
+        engine.storage_backend(),
+        args.rpc_addr,
+        args.p2p_addr,
+        peers
     );
 
     // Block broadcast worker: gossips newly sealed blocks to peer validators

@@ -13,4 +13,8 @@ contracts/deployments/
 *.log
 .env
 .env.local
+.env.sepolia
+*.db
+*.db-wal
+*.db-shm
 .DS_Store

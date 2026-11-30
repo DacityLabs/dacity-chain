@@ -1,0 +1,15 @@
+[package]
+name = "dacity-storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dacity-primitives = { path = "../dacity-primitives" }
+revm = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+parking_lot = { workspace = true }
+anyhow = { workspace = true }
+hex = { workspace = true }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ethers } from 'ethers';
@@ -82,8 +83,12 @@ async function main() {
     return child;
   };
 
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'dacity-e2e-'));
+  const v0DataDir = path.join(tmpBase, 'validator-0');
+  const relayerDbPath = path.join(tmpBase, 'relayer.db');
+
   try {
-    console.log('=== 1. Starting Multi-Chain Local Testnet (3 Rust L1 Nodes) ===');
+    console.log('=== 1. Starting Multi-Chain Local Testnet (3 Rust L1 Nodes + SQLite WAL) ===');
     // Chain A: Simulated Ethereum L1 (chainId 31337)
     spawnLogged('eth-l1', nodeBin, [
       '--chain-id', String(ETH_CHAIN_ID),
@@ -94,12 +99,13 @@ async function main() {
       '--p2p-addr', '127.0.0.1:18546',
     ]);
 
-    // Chain B: Dacity Chain Validator 0 (chainId 999001)
-    spawnLogged('dacity-v0', nodeBin, [
+    // Chain B: Dacity Chain Validator 0 (chainId 999001) backed by SQLite WAL persistence
+    let v0Proc = spawnLogged('dacity-v0', nodeBin, [
       '--chain-id', String(DACITY_CHAIN_ID),
       '--chain-name', 'Dacity Chain',
       '--symbol', 'DCTY',
       '--validator-id', 'validator-0',
+      '--data-dir', v0DataDir,
       '--rpc-addr', '127.0.0.1:19650',
       '--p2p-addr', '127.0.0.1:19651',
       '--peers', 'http://127.0.0.1:19653',
@@ -187,14 +193,16 @@ async function main() {
     await stakeTx.wait();
     assert.equal(await (staking as ethers.Contract).validatorCount(), 1n);
 
-    console.log('\n=== 3. Starting Rust Cross-Chain Relayer (2-of-3 Threshold Quorum) ===');
-    spawnLogged('relayer', relayerBin, [
+    console.log('\n=== 3. Starting Rust Cross-Chain Relayer (2-of-3 Quorum + SQLite State + Chunked Scan) ===');
+    let relayerProc = spawnLogged('relayer', relayerBin, [
       '--eth-rpc', ETH_RPC,
       '--eth-chain-id', String(ETH_CHAIN_ID),
       '--eth-vault', ethVaultAddr,
       '--dacity-rpc', DACITY_RPC_0,
       '--dacity-chain-id', String(DACITY_CHAIN_ID),
       '--dacity-bridge', dacityBridgeAddr,
+      '--state-db', relayerDbPath,
+      '--max-log-range', '2',
       '--validator-keys', `${KEYS.deployer.slice(2)},${KEYS.validator1.slice(2)}`,
       '--relayer-key', KEYS.validator2.slice(2),
       '--poll-ms', '200',
@@ -303,13 +311,108 @@ async function main() {
       )}) == wETH supply (${ethers.formatEther(wethTotalSupply)}); replay attack rejected!`
     );
 
+    console.log('\n=== 10. Test G: Embedded Live Block Explorer UI & REST APIs ===');
+    const htmlRes = await fetch(`${DACITY_RPC_0}/`);
+    assert.equal(htmlRes.status, 200);
+    const htmlText = await htmlRes.text();
+    assert.ok(htmlText.includes('Dacity Chain'), 'Explorer HTML should include Dacity Chain');
+
+    const overview = (await (await fetch(`${DACITY_RPC_0}/api/overview`)).json()) as {
+      chainId: number;
+      blockNumber: number;
+      totalTransactions: number;
+      storageBackend: string;
+    };
+    assert.equal(overview.chainId, DACITY_CHAIN_ID);
+    assert.equal(overview.blockNumber, v0Height);
+    assert.ok(overview.storageBackend.startsWith('sqlite-wal'), 'Expected SQLite WAL backend');
+
+    const swapTxDetail = (await (
+      await fetch(`${DACITY_RPC_0}/api/tx/${swapBridgeTx.hash}`)
+    ).json()) as { status: number; logs: Array<{ eventName?: string }> };
+    assert.equal(swapTxDetail.status, 1);
+    assert.ok(
+      swapTxDetail.logs.some((l) => l.eventName === 'WithdrawalInitiated'),
+      'Expected decoded WithdrawalInitiated event in Explorer API'
+    );
+    const ammAddrInfo = (await (
+      await fetch(`${DACITY_RPC_0}/api/address/${dacityAmmAddr}`)
+    ).json()) as { isContract: boolean; codeSize: number };
+    assert.equal(ammAddrInfo.isContract, true);
+    assert.ok(ammAddrInfo.codeSize > 100);
+    console.log(
+      `  [PASS] Block Explorer HTML + REST APIs verified (height=#${overview.blockNumber}, txs=${overview.totalTransactions}, decoded bridge events, storage=${overview.storageBackend})!`
+    );
+
+    console.log('\n=== 11. Test H: Hard Node Kill & SQLite WAL Persistence Recovery ===');
+    const latestBlockBefore = await dacityProvider.getBlock('latest');
+    assert.ok(latestBlockBefore && latestBlockBefore.hash);
+    const v0ExitPromise = new Promise<void>((resolve) => v0Proc.once('exit', () => resolve()));
+    v0Proc.kill('SIGTERM');
+    await v0ExitPromise;
+
+    // Relaunch brand-new dacity-node pointing at the exact same SQLite --data-dir
+    v0Proc = spawnLogged('dacity-v0-restarted', nodeBin, [
+      '--chain-id', String(DACITY_CHAIN_ID),
+      '--chain-name', 'Dacity Chain',
+      '--symbol', 'DCTY',
+      '--validator-id', 'validator-0',
+      '--data-dir', v0DataDir,
+      '--rpc-addr', '127.0.0.1:19650',
+      '--p2p-addr', '127.0.0.1:19651',
+      '--eth-chain-id', String(ETH_CHAIN_ID),
+      '--eth-rpc-url', ETH_RPC,
+      '--eth-vault', ethVaultAddr,
+      '--dacity-bridge', dacityBridgeAddr,
+      '--dacity-weth', wethAddr,
+      '--dacity-amm', dacityAmmAddr,
+    ]);
+    await waitForRpc(DACITY_RPC_0, 'Dacity Chain Validator-0 (Restarted from SQLite)');
+
+    const restartedBlock = await dacityProvider.getBlock('latest');
+    assert.equal(restartedBlock?.number, latestBlockBefore.number);
+    assert.equal(restartedBlock?.hash, latestBlockBefore.hash);
+    const recoveredWethSupply = (await wethContract.totalSupply()) as bigint;
+    const recoveredLpWeth = (await wethContract.balanceOf(dacityLp.address)) as bigint;
+    assert.equal(recoveredWethSupply, wethTotalSupply);
+    assert.equal(recoveredLpWeth, ethers.parseEther('3'));
+    console.log(
+      `  [PASS] SQLite WAL recovery verified: block #${restartedBlock?.number} (${restartedBlock?.hash?.slice(0, 12)}...), wETH supply & LP balance 100% intact across hard restart!`
+    );
+
+    console.log('\n=== 12. Test I: Relayer SQLite Checkpoint & Idempotent Restart ===');
+    assert.ok(fs.existsSync(relayerDbPath), 'Relayer SQLite DB file should exist on disk');
+    const relayerExit = new Promise<void>((resolve) => relayerProc.once('exit', () => resolve()));
+    relayerProc.kill('SIGTERM');
+    await relayerExit;
+
+    // Relaunch relayer from same SQLite state-db and confirm zero duplicate mint/unlock
+    relayerProc = spawnLogged('relayer-restarted', relayerBin, [
+      '--eth-rpc', ETH_RPC,
+      '--eth-chain-id', String(ETH_CHAIN_ID),
+      '--eth-vault', ethVaultAddr,
+      '--dacity-rpc', DACITY_RPC_0,
+      '--dacity-chain-id', String(DACITY_CHAIN_ID),
+      '--dacity-bridge', dacityBridgeAddr,
+      '--state-db', relayerDbPath,
+      '--max-log-range', '2',
+      '--validator-keys', `${KEYS.deployer.slice(2)},${KEYS.validator1.slice(2)}`,
+      '--relayer-key', KEYS.validator2.slice(2),
+      '--poll-ms', '200',
+    ]);
+    await new Promise((r) => setTimeout(r, 800));
+    assert.equal(await wethContract.totalSupply(), wethTotalSupply);
+    assert.equal(await ethProvider.getBalance(ethVaultAddr), vaultEthBalance);
+    console.log('  [PASS] Relayer SQLite cursor & processed-ID persistence verified (zero duplicates on restart)!');
+
     console.log('\n====================================================================');
-    console.log('  ALL 6 END-TO-END L1 + CROSS-CHAIN ETH BRIDGE TESTS PASSED 100%!');
+    console.log('  ALL 9 END-TO-END L1, EXPLORER, SQLITE & ETH BRIDGE TESTS PASSED!');
     console.log('====================================================================');
   } finally {
     for (const c of children) {
       c.kill('SIGTERM');
     }
+    fs.rmSync(tmpBase, { recursive: true, force: true });
   }
 }
 

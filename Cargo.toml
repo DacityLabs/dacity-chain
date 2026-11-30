@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/dacity-primitives",
     "crates/dacity-consensus",
+    "crates/dacity-storage",
     "crates/dacity-evm",
     "crates/dacity-p2p",
     "crates/dacity-rpc",
@@ -34,3 +35,4 @@ rand = "0.8.5"
 anyhow = "1.0.98"
 thiserror = "2.0.12"
 parking_lot = "0.12.3"
+rusqlite = { version = "0.32.1", features = ["bundled"] }

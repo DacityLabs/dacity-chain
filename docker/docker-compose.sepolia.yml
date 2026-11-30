@@ -1,0 +1,43 @@
+services:
+  dacity-node:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    env_file:
+      - ../.env.sepolia
+    command:
+      - --chain-id=999001
+      - --chain-name=Dacity Chain
+      - --symbol=DCTY
+      - --validator-id=validator-0
+      - --data-dir=/data
+      - --rpc-addr=0.0.0.0:9650
+      - --p2p-addr=0.0.0.0:9651
+      - --eth-chain-id=11155111
+    volumes:
+      - dacity_sepolia_node:/data
+    ports:
+      - "9650:9650"
+      - "9651:9651"
+
+  dacity-relayer:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    entrypoint: ["dacity-relayer"]
+    depends_on:
+      - dacity-node
+    env_file:
+      - ../.env.sepolia
+    environment:
+      DACITY_RPC_URL: http://dacity-node:9650
+      RELAYER_STATE_DB: /relayer-data/sepolia-relayer.db
+      ETH_CONFIRMATIONS: "2"
+      MAX_LOG_RANGE: "2000"
+      POLL_MS: "4000"
+    volumes:
+      - dacity_sepolia_relayer:/relayer-data
+
+volumes:
+  dacity_sepolia_node:
+  dacity_sepolia_relayer:

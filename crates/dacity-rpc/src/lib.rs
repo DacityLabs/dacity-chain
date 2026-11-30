@@ -1,10 +1,12 @@
 use axum::{
-    extract::State,
-    routing::post,
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::Html,
+    routing::get,
     Json, Router,
 };
 use dacity_evm::{CallRequest, ChainEngine, LogFilter};
-use dacity_primitives::{Block, SignedTransaction, StoredLog, TransactionReceipt};
+use dacity_primitives::{keccak256, Block, SignedTransaction, StoredLog, TransactionReceipt};
 use revm::primitives::{Address, Bytes, B256, U256};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -13,6 +15,8 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 use tower_http::cors::CorsLayer;
 use tracing::{debug, info};
+
+const EXPLORER_HTML: &str = include_str!("explorer.html");
 
 #[derive(Debug, Deserialize)]
 struct JsonRpcRequest {
@@ -66,10 +70,24 @@ impl JsonRpcResponse {
     }
 }
 
+/// Optional cross-chain contract metadata surfaced in the embedded Block Explorer UI.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeExplorerMetadata {
+    pub eth_chain_id: Option<u64>,
+    pub eth_rpc_url: Option<String>,
+    pub eth_vault: Option<String>,
+    pub dacity_bridge: Option<String>,
+    pub dacity_weth: Option<String>,
+    pub dacity_amm: Option<String>,
+    pub validator_staking: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct RpcState {
     pub engine: ChainEngine,
     pub block_tx: Option<Arc<mpsc::UnboundedSender<Block>>>,
+    pub bridge_meta: BridgeExplorerMetadata,
 }
 
 fn hex_u64(v: u64) -> String {
@@ -539,16 +557,263 @@ async fn handle_rpc(State(state): State<RpcState>, Json(payload): Json<Value>) -
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct PaginationQuery {
+    limit: Option<usize>,
+    offset: Option<usize>,
+}
+
+fn known_event_name(topic0: Option<&B256>) -> Option<&'static str> {
+    let t0 = topic0?;
+    let known: &[(&str, &str)] = &[
+        ("Locked(bytes32,address,address,uint256,uint256)", "Locked"),
+        ("Unlocked(bytes32,address,uint256,uint256)", "Unlocked"),
+        ("MintedFromEthereum(bytes32,address,uint256,uint256)", "MintedFromEthereum"),
+        ("WithdrawalInitiated(bytes32,address,address,uint256,uint256)", "WithdrawalInitiated"),
+        ("Transfer(address,address,uint256)", "Transfer"),
+        ("Approval(address,address,uint256)", "Approval"),
+        ("LiquidityAdded(address,uint256,uint256,uint256)", "LiquidityAdded"),
+        ("LiquidityRemoved(address,uint256,uint256,uint256)", "LiquidityRemoved"),
+        ("SwappedNativeToWETH(address,uint256,uint256)", "SwappedNativeToWETH"),
+        ("SwappedWETHToNative(address,uint256,uint256)", "SwappedWETHToNative"),
+        ("SwappedAndBridgedToETH(address,address,uint256,uint256,bytes32)", "SwappedAndBridgedToETH"),
+        ("ValidatorRegistered(address,string,uint256)", "ValidatorRegistered"),
+        ("StakeIncreased(address,uint256,uint256)", "StakeIncreased"),
+        ("ValidatorExited(address,uint256)", "ValidatorExited"),
+    ];
+    for (sig, name) in known {
+        if keccak256(sig.as_bytes()) == *t0 {
+            return Some(name);
+        }
+    }
+    None
+}
+
+async fn handle_explorer_html() -> Html<&'static str> {
+    Html(EXPLORER_HTML)
+}
+
+async fn handle_health(State(state): State<RpcState>) -> Json<Value> {
+    Json(json!({
+        "status": "ok",
+        "chainId": state.engine.chain_id(),
+        "blockNumber": state.engine.block_number(),
+        "storage": state.engine.storage_backend()
+    }))
+}
+
+async fn handle_api_overview(State(state): State<RpcState>) -> Json<Value> {
+    let engine = &state.engine;
+    Json(json!({
+        "chainName": engine.chain_name(),
+        "chainId": engine.chain_id(),
+        "symbol": engine.symbol(),
+        "blockNumber": engine.block_number(),
+        "totalTransactions": engine.total_tx_count(),
+        "baseFeePerGas": engine.base_fee(),
+        "storageBackend": engine.storage_backend(),
+        "consensus": engine.consensus_status(),
+        "validators": engine.validators(),
+        "bridge": state.bridge_meta
+    }))
+}
+
+async fn handle_api_blocks(
+    State(state): State<RpcState>,
+    Query(q): Query<PaginationQuery>,
+) -> Json<Value> {
+    let limit = q.limit.unwrap_or(20).min(100);
+    let offset = q.offset.unwrap_or(0);
+    let blocks = state.engine.recent_blocks(limit, offset);
+    let list: Vec<Value> = blocks
+        .into_iter()
+        .map(|b| {
+            json!({
+                "number": b.header.number,
+                "hash": hex_b256(b.hash),
+                "parentHash": hex_b256(b.header.parent_hash),
+                "proposer": hex_addr(b.header.proposer),
+                "timestamp": b.header.timestamp,
+                "gasUsed": b.header.gas_used,
+                "gasLimit": b.header.gas_limit,
+                "txCount": b.transactions.len(),
+                "finalized": b.finalized
+            })
+        })
+        .collect();
+    Json(Value::Array(list))
+}
+
+async fn handle_api_block_detail(
+    State(state): State<RpcState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, StatusCode> {
+    let block = if let Ok(num) = id.parse::<u64>() {
+        state.engine.get_block_by_number(num)
+    } else if let Ok(hash) = id.parse::<B256>() {
+        state.engine.get_block_by_hash(&hash)
+    } else {
+        None
+    }
+    .ok_or(StatusCode::NOT_FOUND)?;
+
+    let txs: Vec<Value> = block
+        .transactions
+        .iter()
+        .map(|tx| {
+            let receipt = state.engine.get_receipt(&tx.hash);
+            json!({
+                "hash": hex_b256(tx.hash),
+                "from": hex_addr(tx.sender),
+                "to": tx.to.map(hex_addr),
+                "contractAddress": receipt.as_ref().and_then(|r| r.contract_address.map(hex_addr)),
+                "valueWei": tx.value.to_string(),
+                "gasUsed": receipt.as_ref().map(|r| r.gas_used).unwrap_or(0),
+                "status": receipt.as_ref().map(|r| r.status).unwrap_or(1)
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({
+        "number": block.header.number,
+        "hash": hex_b256(block.hash),
+        "parentHash": hex_b256(block.header.parent_hash),
+        "stateRoot": hex_b256(block.header.state_root),
+        "proposer": hex_addr(block.header.proposer),
+        "timestamp": block.header.timestamp,
+        "gasUsed": block.header.gas_used,
+        "gasLimit": block.header.gas_limit,
+        "finalized": block.finalized,
+        "transactions": txs
+    })))
+}
+
+async fn handle_api_txs(
+    State(state): State<RpcState>,
+    Query(q): Query<PaginationQuery>,
+) -> Json<Value> {
+    let limit = q.limit.unwrap_or(20).min(100);
+    let rows = state.engine.recent_transactions(limit);
+    let list: Vec<Value> = rows
+        .into_iter()
+        .map(|(tx, receipt, ts)| {
+            json!({
+                "hash": hex_b256(tx.hash),
+                "blockNumber": receipt.block_number,
+                "timestamp": ts,
+                "from": hex_addr(tx.sender),
+                "to": tx.to.map(hex_addr),
+                "contractAddress": receipt.contract_address.map(hex_addr),
+                "valueWei": tx.value.to_string(),
+                "gasUsed": receipt.gas_used,
+                "status": receipt.status,
+                "logsCount": receipt.logs.len()
+            })
+        })
+        .collect();
+    Json(Value::Array(list))
+}
+
+async fn handle_api_tx_detail(
+    State(state): State<RpcState>,
+    Path(hash_str): Path<String>,
+) -> Result<Json<Value>, StatusCode> {
+    let hash: B256 = hash_str.parse().map_err(|_| StatusCode::BAD_REQUEST)?;
+    let (tx, block_num, block_hash, tx_index) =
+        state.engine.get_tx(&hash).ok_or(StatusCode::NOT_FOUND)?;
+    let receipt = state
+        .engine
+        .get_receipt(&hash)
+        .ok_or(StatusCode::NOT_FOUND)?;
+
+    let logs: Vec<Value> = receipt
+        .logs
+        .iter()
+        .map(|l| {
+            json!({
+                "address": hex_addr(l.address),
+                "eventName": known_event_name(l.topics.first()),
+                "topics": l.topics.iter().map(|t| hex_b256(*t)).collect::<Vec<_>>(),
+                "data": hex_bytes(&l.data),
+                "logIndex": l.log_index
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({
+        "hash": hex_b256(tx.hash),
+        "blockNumber": block_num,
+        "blockHash": hex_b256(block_hash),
+        "transactionIndex": tx_index,
+        "from": hex_addr(tx.sender),
+        "to": tx.to.map(hex_addr),
+        "contractAddress": receipt.contract_address.map(hex_addr),
+        "valueWei": tx.value.to_string(),
+        "nonce": tx.nonce,
+        "txType": tx.tx_type,
+        "gasLimit": tx.gas_limit,
+        "gasUsed": receipt.gas_used,
+        "effectiveGasPrice": receipt.effective_gas_price,
+        "status": receipt.status,
+        "input": hex_bytes(&tx.data),
+        "logs": logs
+    })))
+}
+
+async fn handle_api_address(
+    State(state): State<RpcState>,
+    Path(addr_str): Path<String>,
+) -> Result<Json<Value>, StatusCode> {
+    let addr: Address = addr_str.parse().map_err(|_| StatusCode::BAD_REQUEST)?;
+    let bal = state.engine.get_balance(addr);
+    let nonce = state.engine.get_nonce(addr);
+    let code = state.engine.get_code(addr);
+    let recent = state.engine.transactions_for_address(addr, 25);
+
+    let recent_json: Vec<Value> = recent
+        .into_iter()
+        .map(|(tx, r, ts)| {
+            json!({
+                "hash": hex_b256(tx.hash),
+                "blockNumber": r.block_number,
+                "timestamp": ts,
+                "from": hex_addr(tx.sender),
+                "to": tx.to.map(hex_addr),
+                "contractAddress": r.contract_address.map(hex_addr),
+                "valueWei": tx.value.to_string(),
+                "status": r.status
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({
+        "address": hex_addr(addr),
+        "balanceWei": bal.to_string(),
+        "nonce": nonce,
+        "isContract": !code.is_empty(),
+        "codeSize": code.len(),
+        "recentTransactions": recent_json
+    })))
+}
+
 pub fn build_rpc_router(state: RpcState) -> Router {
     Router::new()
-        .route("/", post(handle_rpc))
+        .route("/", get(handle_explorer_html).post(handle_rpc))
+        .route("/explorer", get(handle_explorer_html))
+        .route("/health", get(handle_health))
+        .route("/api/overview", get(handle_api_overview))
+        .route("/api/blocks", get(handle_api_blocks))
+        .route("/api/blocks/{id}", get(handle_api_block_detail))
+        .route("/api/txs", get(handle_api_txs))
+        .route("/api/tx/{hash}", get(handle_api_tx_detail))
+        .route("/api/address/{addr}", get(handle_api_address))
         .layer(CorsLayer::permissive())
         .with_state(state)
 }
 
 pub async fn serve_rpc(addr: SocketAddr, state: RpcState) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    info!("Dacity JSON-RPC 2.0 server listening on http://{addr}");
+    info!("Dacity JSON-RPC 2.0 & Live Explorer listening on http://{addr}");
     axum::serve(listener, build_rpc_router(state)).await?;
     Ok(())
 }

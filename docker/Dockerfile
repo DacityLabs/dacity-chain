@@ -1,6 +1,6 @@
 FROM rust:1.86-bookworm AS builder
 WORKDIR /usr/src/dacity-chain
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 RUN cargo build --release --bin dacity-node --bin dacity-relayer
 

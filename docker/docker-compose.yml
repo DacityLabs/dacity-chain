@@ -8,9 +8,12 @@ services:
       - --chain-name=Dacity Chain
       - --symbol=DCTY
       - --validator-id=validator-0
+      - --data-dir=/data
       - --rpc-addr=0.0.0.0:9650
       - --p2p-addr=0.0.0.0:9651
       - --peers=http://dacity-validator-1:9651,http://dacity-validator-2:9651
+    volumes:
+      - validator0_data:/data
     ports:
       - "9650:9650"
       - "9651:9651"
@@ -24,9 +27,12 @@ services:
       - --chain-name=Dacity Chain
       - --symbol=DCTY
       - --validator-id=validator-1
+      - --data-dir=/data
       - --rpc-addr=0.0.0.0:9650
       - --p2p-addr=0.0.0.0:9651
       - --peers=http://dacity-validator-0:9651,http://dacity-validator-2:9651
+    volumes:
+      - validator1_data:/data
     ports:
       - "9652:9650"
 
@@ -39,8 +45,16 @@ services:
       - --chain-name=Dacity Chain
       - --symbol=DCTY
       - --validator-id=validator-2
+      - --data-dir=/data
       - --rpc-addr=0.0.0.0:9650
       - --p2p-addr=0.0.0.0:9651
       - --peers=http://dacity-validator-0:9651,http://dacity-validator-1:9651
+    volumes:
+      - validator2_data:/data
     ports:
       - "9654:9650"
+
+volumes:
+  validator0_data:
+  validator1_data:
+  validator2_data:
