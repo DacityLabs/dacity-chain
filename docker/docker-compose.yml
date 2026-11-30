@@ -1,0 +1,46 @@
+services:
+  dacity-validator-0:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    command:
+      - --chain-id=999001
+      - --chain-name=Dacity Chain
+      - --symbol=DCTY
+      - --validator-id=validator-0
+      - --rpc-addr=0.0.0.0:9650
+      - --p2p-addr=0.0.0.0:9651
+      - --peers=http://dacity-validator-1:9651,http://dacity-validator-2:9651
+    ports:
+      - "9650:9650"
+      - "9651:9651"
+
+  dacity-validator-1:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    command:
+      - --chain-id=999001
+      - --chain-name=Dacity Chain
+      - --symbol=DCTY
+      - --validator-id=validator-1
+      - --rpc-addr=0.0.0.0:9650
+      - --p2p-addr=0.0.0.0:9651
+      - --peers=http://dacity-validator-0:9651,http://dacity-validator-2:9651
+    ports:
+      - "9652:9650"
+
+  dacity-validator-2:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    command:
+      - --chain-id=999001
+      - --chain-name=Dacity Chain
+      - --symbol=DCTY
+      - --validator-id=validator-2
+      - --rpc-addr=0.0.0.0:9650
+      - --p2p-addr=0.0.0.0:9651
+      - --peers=http://dacity-validator-0:9651,http://dacity-validator-1:9651
+    ports:
+      - "9654:9650"

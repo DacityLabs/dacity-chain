@@ -1,0 +1,15 @@
+[package]
+name = "dacity-primitives"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+revm = { workspace = true }
+alloy-rlp = { workspace = true }
+k256 = { workspace = true }
+tiny-keccak = { workspace = true }
+hex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

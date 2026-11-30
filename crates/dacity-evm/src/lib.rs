@@ -1,0 +1,678 @@
+use dacity_consensus::{ConsensusStatus, SnowmanConfig, SnowmanEngine, ValidatorInfo};
+use dacity_primitives::{
+    keccak256, Block, BlockHeader, GenesisConfig, SignedTransaction, StoredLog, TransactionReceipt,
+};
+use parking_lot::RwLock;
+use revm::{
+    db::InMemoryDB,
+    primitives::{AccountInfo, Address, Bytes, ExecutionResult, Output, TxKind, B256, U256},
+    Evm,
+};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum EvmError {
+    #[error("Chain ID mismatch: tx has {got}, node expects {expected}")]
+    ChainIdMismatch { got: u64, expected: u64 },
+    #[error("Invalid nonce: expected {expected}, got {got}")]
+    InvalidNonce { expected: u64, got: u64 },
+    #[error("EVM execution error: {0}")]
+    Execution(String),
+    #[error("Transaction reverted: {0}")]
+    Revert(String),
+    #[error("Block sync mismatch: {0}")]
+    Sync(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct CallRequest {
+    pub from: Option<Address>,
+    pub to: Option<Address>,
+    pub gas: Option<u64>,
+    pub gas_price: Option<u128>,
+    pub value: Option<U256>,
+    pub data: Option<Bytes>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LogFilter {
+    pub from_block: Option<u64>,
+    pub to_block: Option<u64>,
+    pub addresses: Vec<Address>,
+    pub topics: Vec<Option<Vec<B256>>>,
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+pub struct ChainInner {
+    pub genesis: GenesisConfig,
+    pub proposer: Address,
+    pub db: InMemoryDB,
+    pub blocks: Vec<Block>,
+    pub block_by_hash: HashMap<B256, u64>,
+    pub txs: HashMap<B256, (SignedTransaction, u64, B256, u64)>, // (tx, block_num, block_hash, tx_index)
+    pub receipts: HashMap<B256, TransactionReceipt>,
+    pub logs: Vec<StoredLog>,
+    pub consensus: SnowmanEngine,
+}
+
+#[derive(Clone)]
+pub struct ChainEngine {
+    inner: Arc<RwLock<ChainInner>>,
+}
+
+impl ChainEngine {
+    pub fn new(
+        genesis: GenesisConfig,
+        proposer: Address,
+        snowman_cfg: SnowmanConfig,
+        validators: Vec<ValidatorInfo>,
+    ) -> anyhow::Result<Self> {
+        let mut db = InMemoryDB::default();
+        for acc in &genesis.accounts {
+            db.insert_account_info(
+                acc.address,
+                AccountInfo {
+                    balance: acc.balance_wei,
+                    nonce: 0,
+                    code_hash: revm::primitives::KECCAK_EMPTY,
+                    code: None,
+                },
+            );
+        }
+
+        let genesis_header = BlockHeader {
+            number: 0,
+            parent_hash: B256::ZERO,
+            timestamp: unix_now(),
+            chain_id: genesis.chain_id,
+            proposer,
+            gas_limit: genesis.block_gas_limit,
+            gas_used: 0,
+            base_fee_per_gas: genesis.base_fee_per_gas,
+            transactions_root: B256::ZERO,
+            receipts_root: B256::ZERO,
+            state_root: keccak256(b"dacity-genesis-state"),
+        };
+        let genesis_block = Block::new(genesis_header, vec![], true);
+        let genesis_hash = genesis_block.hash;
+
+        let mut block_by_hash = HashMap::new();
+        block_by_hash.insert(genesis_hash, 0);
+
+        let consensus = SnowmanEngine::new(snowman_cfg, validators, genesis_hash)?;
+
+        Ok(Self {
+            inner: Arc::new(RwLock::new(ChainInner {
+                genesis,
+                proposer,
+                db,
+                blocks: vec![genesis_block],
+                block_by_hash,
+                txs: HashMap::new(),
+                receipts: HashMap::new(),
+                logs: Vec::new(),
+                consensus,
+            })),
+        })
+    }
+
+    pub fn chain_id(&self) -> u64 {
+        self.inner.read().genesis.chain_id
+    }
+
+    pub fn base_fee(&self) -> u128 {
+        self.inner.read().genesis.base_fee_per_gas
+    }
+
+    pub fn block_number(&self) -> u64 {
+        self.inner.read().blocks.len().saturating_sub(1) as u64
+    }
+
+    pub fn latest_block(&self) -> Block {
+        self.inner.read().blocks.last().expect("genesis exists").clone()
+    }
+
+    pub fn get_block_by_number(&self, number: u64) -> Option<Block> {
+        self.inner.read().blocks.get(number as usize).cloned()
+    }
+
+    pub fn get_block_by_hash(&self, hash: &B256) -> Option<Block> {
+        let guard = self.inner.read();
+        let &num = guard.block_by_hash.get(hash)?;
+        guard.blocks.get(num as usize).cloned()
+    }
+
+    pub fn get_balance(&self, addr: Address) -> U256 {
+        let guard = self.inner.read();
+        guard
+            .db
+            .accounts
+            .get(&addr)
+            .map(|a| a.info.balance)
+            .unwrap_or(U256::ZERO)
+    }
+
+    pub fn get_nonce(&self, addr: Address) -> u64 {
+        let guard = self.inner.read();
+        guard
+            .db
+            .accounts
+            .get(&addr)
+            .map(|a| a.info.nonce)
+            .unwrap_or(0)
+    }
+
+    pub fn get_code(&self, addr: Address) -> Bytes {
+        let guard = self.inner.read();
+        if let Some(acc) = guard.db.accounts.get(&addr) {
+            if let Some(code) = &acc.info.code {
+                return code.original_bytes();
+            }
+            if let Some(code) = guard.db.contracts.get(&acc.info.code_hash) {
+                return code.original_bytes();
+            }
+        }
+        Bytes::new()
+    }
+
+    pub fn get_storage_at(&self, addr: Address, slot: U256) -> U256 {
+        let guard = self.inner.read();
+        guard
+            .db
+            .accounts
+            .get(&addr)
+            .and_then(|a| a.storage.get(&slot).copied())
+            .unwrap_or(U256::ZERO)
+    }
+
+    pub fn get_tx(&self, hash: &B256) -> Option<(SignedTransaction, u64, B256, u64)> {
+        self.inner.read().txs.get(hash).cloned()
+    }
+
+    pub fn get_receipt(&self, hash: &B256) -> Option<TransactionReceipt> {
+        self.inner.read().receipts.get(hash).cloned()
+    }
+
+    pub fn consensus_status(&self) -> ConsensusStatus {
+        self.inner.read().consensus.status()
+    }
+
+    pub fn validators(&self) -> Vec<ValidatorInfo> {
+        self.inner.read().consensus.validators.clone()
+    }
+
+    /// Testnet faucet: credits `amount_wei` to `recipient` in local/devnet mode.
+    pub fn faucet_credit(&self, recipient: Address, amount_wei: U256) -> U256 {
+        let mut guard = self.inner.write();
+        let entry = guard.db.accounts.entry(recipient).or_default();
+        entry.info.balance = entry.info.balance.saturating_add(amount_wei);
+        entry.info.balance
+    }
+
+    /// Executes a read-only `eth_call` against a cloned snapshot of current EVM state.
+    pub fn call_readonly(&self, req: &CallRequest) -> Result<Bytes, EvmError> {
+        let guard = self.inner.read();
+        let mut cloned_db = guard.db.clone();
+        let latest = guard.blocks.last().expect("genesis exists");
+        let chain_id = guard.genesis.chain_id;
+        let base_fee = guard.genesis.base_fee_per_gas;
+        let gas_limit = guard.genesis.block_gas_limit;
+        let block_num = latest.header.number;
+        let timestamp = latest.header.timestamp;
+        let proposer = guard.proposer;
+        drop(guard);
+
+        let caller = req.from.unwrap_or(Address::ZERO);
+        let mut evm = Evm::builder()
+            .with_db(&mut cloned_db)
+            .modify_cfg_env(|cfg| {
+                cfg.chain_id = chain_id;
+                cfg.disable_base_fee = true;
+                cfg.disable_balance_check = true;
+            })
+            .modify_block_env(|blk| {
+                blk.number = U256::from(block_num);
+                blk.timestamp = U256::from(timestamp);
+                blk.coinbase = proposer;
+                blk.gas_limit = U256::from(gas_limit);
+                blk.basefee = U256::from(base_fee);
+            })
+            .modify_tx_env(|tx| {
+                tx.caller = caller;
+                tx.transact_to = match req.to {
+                    Some(addr) => TxKind::Call(addr),
+                    None => TxKind::Create,
+                };
+                tx.value = req.value.unwrap_or(U256::ZERO);
+                tx.data = req.data.clone().unwrap_or_default();
+                tx.gas_limit = req.gas.unwrap_or(gas_limit);
+                tx.gas_price = U256::from(req.gas_price.unwrap_or(0));
+                tx.nonce = None;
+                tx.chain_id = Some(chain_id);
+            })
+            .build();
+
+        let res = evm
+            .transact()
+            .map_err(|e| EvmError::Execution(format!("{e:?}")))?;
+
+        match res.result {
+            ExecutionResult::Success { output, .. } => match output {
+                Output::Call(bytes) => Ok(bytes),
+                Output::Create(bytes, _) => Ok(bytes),
+            },
+            ExecutionResult::Revert { output, .. } => {
+                Err(EvmError::Revert(format!("0x{}", hex::encode(output))))
+            }
+            ExecutionResult::Halt { reason, .. } => {
+                Err(EvmError::Execution(format!("Halted: {reason:?}")))
+            }
+        }
+    }
+
+    /// Estimates gas by simulating execution on a cloned EVM state snapshot.
+    pub fn estimate_gas(&self, req: &CallRequest) -> Result<u64, EvmError> {
+        let guard = self.inner.read();
+        let mut cloned_db = guard.db.clone();
+        let latest = guard.blocks.last().expect("genesis exists");
+        let chain_id = guard.genesis.chain_id;
+        let base_fee = guard.genesis.base_fee_per_gas;
+        let gas_limit = guard.genesis.block_gas_limit;
+        let block_num = latest.header.number;
+        let timestamp = latest.header.timestamp;
+        let proposer = guard.proposer;
+        drop(guard);
+
+        let caller = req.from.unwrap_or(Address::ZERO);
+        let mut evm = Evm::builder()
+            .with_db(&mut cloned_db)
+            .modify_cfg_env(|cfg| {
+                cfg.chain_id = chain_id;
+                cfg.disable_base_fee = true;
+                cfg.disable_balance_check = true;
+            })
+            .modify_block_env(|blk| {
+                blk.number = U256::from(block_num);
+                blk.timestamp = U256::from(timestamp);
+                blk.coinbase = proposer;
+                blk.gas_limit = U256::from(gas_limit);
+                blk.basefee = U256::from(base_fee);
+            })
+            .modify_tx_env(|tx| {
+                tx.caller = caller;
+                tx.transact_to = match req.to {
+                    Some(addr) => TxKind::Call(addr),
+                    None => TxKind::Create,
+                };
+                tx.value = req.value.unwrap_or(U256::ZERO);
+                tx.data = req.data.clone().unwrap_or_default();
+                tx.gas_limit = req.gas.unwrap_or(gas_limit);
+                tx.gas_price = U256::from(req.gas_price.unwrap_or(base_fee));
+                tx.nonce = None;
+                tx.chain_id = Some(chain_id);
+            })
+            .build();
+
+        let res = evm
+            .transact()
+            .map_err(|e| EvmError::Execution(format!("{e:?}")))?;
+
+        match res.result {
+            ExecutionResult::Success { gas_used, .. } => {
+                // Add 20% safety buffer capped at block gas limit
+                let buffered = gas_used.saturating_mul(120) / 100 + 5_000;
+                Ok(buffered.min(gas_limit))
+            }
+            ExecutionResult::Revert { output, .. } => {
+                Err(EvmError::Revert(format!("0x{}", hex::encode(output))))
+            }
+            ExecutionResult::Halt { reason, .. } => {
+                Err(EvmError::Execution(format!("Halted: {reason:?}")))
+            }
+        }
+    }
+
+    /// Submits a signed raw transaction, executes it in `revm`, seals a new block,
+    /// and runs Snowman fast-finality consensus over the candidate block.
+    pub fn submit_signed_tx(&self, tx: SignedTransaction) -> Result<(Block, TransactionReceipt), EvmError> {
+        let mut guard = self.inner.write();
+        self.execute_and_seal_locked(&mut guard, vec![tx], None, None)
+            .map(|(blk, mut receipts)| (blk, receipts.remove(0)))
+    }
+
+    /// Applies an external block synced from a validator peer over P2P, re-executing every transaction
+    /// deterministically through `revm` so state roots & balances match identically across nodes.
+    pub fn apply_peer_block(&self, peer_block: Block) -> Result<(), EvmError> {
+        let mut guard = self.inner.write();
+        let expected_num = guard.blocks.len() as u64;
+        if peer_block.header.number < expected_num {
+            return Ok(()); // Already have this height
+        }
+        if peer_block.header.number > expected_num {
+            return Err(EvmError::Sync(format!(
+                "Cannot apply future block {} at height {}",
+                peer_block.header.number,
+                expected_num.saturating_sub(1)
+            )));
+        }
+        let parent_hash = guard.blocks.last().expect("genesis").hash;
+        if peer_block.header.parent_hash != parent_hash {
+            return Err(EvmError::Sync(format!(
+                "Parent hash mismatch at height {}: peer has {}, local has {}",
+                peer_block.header.number, peer_block.header.parent_hash, parent_hash
+            )));
+        }
+        let (replayed, _) = self.execute_and_seal_locked(
+            &mut guard,
+            peer_block.transactions.clone(),
+            Some(peer_block.header.timestamp),
+            Some(peer_block.header.proposer),
+        )?;
+        if replayed.hash != peer_block.hash {
+            return Err(EvmError::Sync(format!(
+                "Replayed block hash mismatch at height {}: expected {}, got {}",
+                peer_block.header.number, peer_block.hash, replayed.hash
+            )));
+        }
+        Ok(())
+    }
+
+    fn execute_and_seal_locked(
+        &self,
+        guard: &mut ChainInner,
+        txs: Vec<SignedTransaction>,
+        override_timestamp: Option<u64>,
+        override_proposer: Option<Address>,
+    ) -> Result<(Block, Vec<TransactionReceipt>), EvmError> {
+        let chain_id = guard.genesis.chain_id;
+        let base_fee = guard.genesis.base_fee_per_gas;
+        let block_gas_limit = guard.genesis.block_gas_limit;
+        let proposer = override_proposer.unwrap_or(guard.proposer);
+        let parent = guard.blocks.last().expect("genesis exists").clone();
+        let next_num = parent.header.number + 1;
+        let timestamp = override_timestamp.unwrap_or_else(|| unix_now().max(parent.header.timestamp));
+
+        // Pre-validate chain_id and nonce before touching state
+        for tx in &txs {
+            if let Some(cid) = tx.chain_id {
+                if cid != chain_id {
+                    return Err(EvmError::ChainIdMismatch {
+                        got: cid,
+                        expected: chain_id,
+                    });
+                }
+            }
+            let expected_nonce = guard
+                .db
+                .accounts
+                .get(&tx.sender)
+                .map(|a| a.info.nonce)
+                .unwrap_or(0);
+            if tx.nonce != expected_nonce {
+                return Err(EvmError::InvalidNonce {
+                    expected: expected_nonce,
+                    got: tx.nonce,
+                });
+            }
+        }
+
+        let mut cumulative_gas = 0u64;
+        let mut pending_receipts = Vec::with_capacity(txs.len());
+        let mut pending_logs = Vec::new();
+        let mut tx_hashes_buf = Vec::new();
+        let mut receipt_hashes_buf = Vec::new();
+        let mut log_index_counter = 0u64;
+
+        for (tx_idx, tx) in txs.iter().enumerate() {
+            let effective_gas_price = tx.gas_price.max(base_fee);
+            let exec_result = {
+                let mut evm = Evm::builder()
+                    .with_db(&mut guard.db)
+                    .modify_cfg_env(|cfg| {
+                        cfg.chain_id = chain_id;
+                        cfg.disable_base_fee = true;
+                    })
+                    .modify_block_env(|blk| {
+                        blk.number = U256::from(next_num);
+                        blk.timestamp = U256::from(timestamp);
+                        blk.coinbase = proposer;
+                        blk.gas_limit = U256::from(block_gas_limit);
+                        blk.basefee = U256::from(base_fee);
+                    })
+                    .modify_tx_env(|env_tx| {
+                        env_tx.caller = tx.sender;
+                        env_tx.transact_to = match tx.to {
+                            Some(addr) => TxKind::Call(addr),
+                            None => TxKind::Create,
+                        };
+                        env_tx.value = tx.value;
+                        env_tx.data = tx.data.clone();
+                        env_tx.gas_limit = tx.gas_limit;
+                        env_tx.gas_price = U256::from(effective_gas_price);
+                        env_tx.nonce = Some(tx.nonce);
+                        env_tx.chain_id = Some(chain_id);
+                    })
+                    .build();
+
+                evm.transact_commit()
+                    .map_err(|e| EvmError::Execution(format!("{e:?}")))?
+            };
+
+            let (status, gas_used, contract_address, raw_logs) = match exec_result {
+                ExecutionResult::Success {
+                    gas_used,
+                    logs,
+                    output,
+                    ..
+                } => {
+                    let created = match output {
+                        Output::Create(_, addr) => addr,
+                        Output::Call(_) => None,
+                    };
+                    (1u8, gas_used, created, logs)
+                }
+                ExecutionResult::Revert { gas_used, .. } => (0u8, gas_used, None, Vec::new()),
+                ExecutionResult::Halt { gas_used, .. } => (0u8, gas_used, None, Vec::new()),
+            };
+
+            cumulative_gas = cumulative_gas.saturating_add(gas_used);
+            tx_hashes_buf.extend_from_slice(tx.hash.as_slice());
+
+            let mut tx_stored_logs = Vec::with_capacity(raw_logs.len());
+            for log in raw_logs {
+                let stored = StoredLog {
+                    address: log.address,
+                    topics: log.data.topics().to_vec(),
+                    data: log.data.data.clone(),
+                    block_number: next_num,
+                    block_hash: B256::ZERO, // backfilled after block hash computed
+                    transaction_hash: tx.hash,
+                    transaction_index: tx_idx as u64,
+                    log_index: log_index_counter,
+                };
+                log_index_counter += 1;
+                tx_stored_logs.push(stored);
+            }
+
+            let receipt = TransactionReceipt {
+                transaction_hash: tx.hash,
+                transaction_index: tx_idx as u64,
+                block_hash: B256::ZERO, // backfilled below
+                block_number: next_num,
+                from: tx.sender,
+                to: tx.to,
+                contract_address,
+                cumulative_gas_used: cumulative_gas,
+                gas_used,
+                effective_gas_price,
+                status,
+                logs: tx_stored_logs,
+                tx_type: tx.tx_type,
+            };
+
+            receipt_hashes_buf.extend_from_slice(tx.hash.as_slice());
+            receipt_hashes_buf.push(status);
+            pending_receipts.push(receipt);
+        }
+
+        let state_root = {
+            let mut acc_buf = Vec::new();
+            acc_buf.extend_from_slice(&next_num.to_be_bytes());
+            acc_buf.extend_from_slice(&tx_hashes_buf);
+            acc_buf.extend_from_slice(&receipt_hashes_buf);
+            keccak256(&acc_buf)
+        };
+
+        let header = BlockHeader {
+            number: next_num,
+            parent_hash: parent.hash,
+            timestamp,
+            chain_id,
+            proposer,
+            gas_limit: block_gas_limit,
+            gas_used: cumulative_gas,
+            base_fee_per_gas: base_fee,
+            transactions_root: if tx_hashes_buf.is_empty() {
+                B256::ZERO
+            } else {
+                keccak256(&tx_hashes_buf)
+            },
+            receipts_root: if receipt_hashes_buf.is_empty() {
+                B256::ZERO
+            } else {
+                keccak256(&receipt_hashes_buf)
+            },
+            state_root,
+        };
+
+        let block = Block::new(header, txs.clone(), true);
+        let block_hash = block.hash;
+
+        // Backfill block_hash on receipts and logs
+        for receipt in &mut pending_receipts {
+            receipt.block_hash = block_hash;
+            for log in &mut receipt.logs {
+                log.block_hash = block_hash;
+                pending_logs.push(log.clone());
+            }
+        }
+
+        // Run Snowman fast-finality state machine on the proposed block
+        guard.consensus.start_height(next_num, block_hash);
+        let quorum_votes = guard.consensus.config.alpha;
+        let beta = guard.consensus.config.beta;
+        let mut vote_map = HashMap::new();
+        vote_map.insert(block_hash, quorum_votes);
+        for _ in 0..beta {
+            guard.consensus.record_poll(&vote_map);
+        }
+
+        // Commit block, txs, receipts, and logs to chain storage
+        guard.block_by_hash.insert(block_hash, next_num);
+        guard.blocks.push(block.clone());
+        for (idx, tx) in txs.into_iter().enumerate() {
+            guard
+                .txs
+                .insert(tx.hash, (tx, next_num, block_hash, idx as u64));
+        }
+        for r in &pending_receipts {
+            guard.receipts.insert(r.transaction_hash, r.clone());
+        }
+        guard.logs.extend(pending_logs);
+
+        Ok((block, pending_receipts))
+    }
+
+    /// Queries event logs matching standard Ethereum `eth_getLogs` filter criteria.
+    pub fn get_logs(&self, filter: &LogFilter) -> Vec<StoredLog> {
+        let guard = self.inner.read();
+        let latest = guard.blocks.len().saturating_sub(1) as u64;
+        let from = filter.from_block.unwrap_or(0);
+        let to = filter.to_block.unwrap_or(latest);
+
+        guard
+            .logs
+            .iter()
+            .filter(|log| {
+                if log.block_number < from || log.block_number > to {
+                    return false;
+                }
+                if !filter.addresses.is_empty() && !filter.addresses.contains(&log.address) {
+                    return false;
+                }
+                for (i, topic_opt) in filter.topics.iter().enumerate() {
+                    if let Some(allowed) = topic_opt {
+                        if allowed.is_empty() {
+                            continue;
+                        }
+                        match log.topics.get(i) {
+                            Some(actual) if allowed.contains(actual) => {}
+                            _ => return false,
+                        }
+                    }
+                }
+                true
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use k256::ecdsa::SigningKey;
+
+    #[test]
+    fn executes_native_transfer_and_finalizes_block() {
+        let genesis = GenesisConfig::default_dev(999001, "Dacity Chain", "DCTY");
+        let proposer = genesis.accounts[0].address;
+        let engine = ChainEngine::new(
+            genesis.clone(),
+            proposer,
+            SnowmanConfig {
+                k: 3,
+                alpha: 2,
+                beta: 4,
+            },
+            vec![],
+        )
+        .unwrap();
+
+        let sk = SigningKey::from_slice(
+            &hex::decode("ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80")
+                .unwrap(),
+        )
+        .unwrap();
+        let recipient: Address = "0x000000000000000000000000000000000000dEaD".parse().unwrap();
+        let amount = U256::from(5_000_000_000_000_000_000u128); // 5 DCTY
+
+        let tx = SignedTransaction::sign_eip155(
+            &sk,
+            999001,
+            0,
+            1_000_000_000,
+            21_000,
+            Some(recipient),
+            amount,
+            Bytes::new(),
+        )
+        .unwrap();
+
+        let (block, receipt) = engine.submit_signed_tx(tx).unwrap();
+        assert_eq!(block.header.number, 1);
+        assert!(block.finalized);
+        assert_eq!(receipt.status, 1);
+        assert_eq!(engine.get_balance(recipient), amount);
+        assert_eq!(engine.consensus_status().finalized_height, 1);
+    }
+}

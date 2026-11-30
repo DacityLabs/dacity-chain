@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512">
+  <circle cx="50" cy="50" r="48.5" fill="#F30F97" />
+  
+  <defs>
+    <clipPath id="ac-base-clip">
+      <rect x="0" y="0" width="100" height="79.5" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#ac-base-clip)" fill="none" stroke="#1A0524" stroke-width="4.9" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="10">
+    <!-- Outer A chevron -->
+    <path d="M 15.5 81.0 L 50.0 23.0 L 84.5 81.0" />
+    <!-- Inner-right parallel leg -->
+    <path d="M 51.4 45.2 L 72.8 81.0" />
+    <!-- Inner C-loop descending from outer-right leg -->
+    <path d="M 56.6 34.4 L 42.4 58.2 C 38.6 64.6 44.8 70.6 52.8 66.8 L 62.6 62.4" />
+    <!-- Outer C-arc detaching tangentially from outer-left leg -->
+    <path d="M 33.4 51.0 C 28.4 61.8 34.2 76.2 48.0 76.2 C 53.4 76.2 58.6 73.6 66.0 69.2" />
+    <!-- Left inner baseline foot spur -->
+    <path d="M 34.6 70.8 L 29.0 81.0" />
+  </g>
+
+</svg>

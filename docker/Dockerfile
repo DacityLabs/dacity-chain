@@ -1,0 +1,11 @@
+FROM rust:1.86-bookworm AS builder
+WORKDIR /usr/src/dacity-chain
+COPY Cargo.toml ./
+COPY crates ./crates
+RUN cargo build --release --bin dacity-node --bin dacity-relayer
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /usr/src/dacity-chain/target/release/dacity-node /usr/local/bin/dacity-node
+COPY --from=builder /usr/src/dacity-chain/target/release/dacity-relayer /usr/local/bin/dacity-relayer
+ENTRYPOINT ["dacity-node"]

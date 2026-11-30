@@ -1,0 +1,16 @@
+# Rust build artifacts
+target/
+
+# Node / Contracts build artifacts
+node_modules/
+contracts/artifacts/
+contracts/deployments/
+*.tsbuildinfo
+
+# Local chain data, keys & logs
+.data/
+.keys/
+*.log
+.env
+.env.local
+.DS_Store
